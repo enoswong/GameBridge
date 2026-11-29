@@ -91,6 +91,25 @@ jobs:
             git -C "$RUNNER_TEMP/source-$component" -c protocol.version=2 fetch --depth=1 --filter=blob:none --no-recurse-submodules "$url" "$revision"
             git -C "$RUNNER_TEMP/source-$component" cat-file -e "$revision^{commit}"
           done
+      - name: Check native D3D11 probe slots against pinned Wine IDL
+        run: |
+          git -C "$RUNNER_TEMP/source-wine" show ddf92babc5ba71f4586cc4713f5a8eb39f63d39b:include/d3d11.idl > "$RUNNER_TEMP/d3d11.idl"
+          python3 - "$RUNNER_TEMP/d3d11.idl" <<'PY'
+          import pathlib, re, sys
+          idl = pathlib.Path(sys.argv[1]).read_text()
+          probe = pathlib.Path("tests/mobile/native-smoke-x64.c").read_text()
+          cases = [
+              ("ID3D11Device : IUnknown", 3, {"CreateTexture2D": (5, "device", "CreateTexture"), "CreateRenderTargetView": (9, "device", "CreateView")}),
+              ("ID3D11DeviceContext : ID3D11DeviceChild", 7, {"Map": (14, "context", "Map"), "Unmap": (15, "context", "Unmap"), "CopyResource": (47, "context", "CopyResource"), "ClearRenderTargetView": (50, "context", "ClearView")}),
+          ]
+          for interface, inherited, expected in cases:
+              block = idl.split("interface " + interface, 1)[1].split("\n}", 1)[0]
+              names = re.findall(r"^\s*(?:void|HRESULT|FLOAT|UINT|D3D11_[A-Z_]+)\s+(\w+)\(", block, re.M)
+              for name, (slot, obj, signature) in expected.items():
+                  assert names.index(name) + inherited == slot, name
+                  assert f"SLOT({obj}, {slot}, {signature})" in probe, name
+          print("Six COM method slots match the pinned Wine IDL.")
+          PY
       - name: Reproduce and verify experimental FEX Win32 protection wrapper contract
         run: |
           bash -n scripts/experiment-fex-virtual-protect.sh
