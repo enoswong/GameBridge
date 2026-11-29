@@ -117,7 +117,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                    gameBridgeV8 = !MadeiraConfig.flag("MADEIRA_JITLESS", fallback: true)
 +                }
 +
-+                Button("Run native x64 / Chinese / D3D11 test") {
++                Button("Run native x64 / Chinese / D3D11 readback test") {
 +                    gameBridgeRunNativeProbe()
 +                }
 +                .buttonStyle(.bordered)
@@ -205,7 +205,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +        }
 +        let fm = FileManager.default
 +        let name = "GameBridge-native-smoke-x64.exe"
-+        let relative = "GameBridgeDiagnostics-v2/" + name
++        let relative = "GameBridgeDiagnostics-v3/" + name
 +        guard let documents = fm.urls(for: .documentDirectory, in: .userDomainMask).first,
 +              let source = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "gamebridge-probes") else {
 +            library.error = "Native test resource missing. Build the complete GameBridge research package."
