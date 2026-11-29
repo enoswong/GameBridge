@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pure policy: numeric comparisons and bounded candidate evaluation intentionally stay together.
-// swiftlint:disable line_length function_parameter_count function_body_length cyclomatic_complexity
 import Foundation
 
 // Policy only. The trusted platform adapter must supply real local capabilities and evidence.
@@ -121,6 +120,7 @@ public enum LocalEngineSelection {
     }
     /// Only a measured baseline or a measured improvement can be selected automatically.
     /// A missing baseline is not permission to launch an experimental engine.
+    // swiftlint:disable:next function_parameter_count
     public static func select(context: Context, baseline: Key, engines: [Engine], evidence: [Evidence],
                               minimumFPS: Double, memoryBudgetMiB: Double) -> Decision {
         let unknown = Decision(selected: nil, reason: .noVerifiedBaseline)
@@ -131,7 +131,8 @@ public enum LocalEngineSelection {
             let matching = engines.filter { $0.key == key }
             guard matching.count == 1, let engine = matching.first, engine.platform == context.platform,
                   engine.architectures.contains(context.architecture), engine.graphics.contains(context.graphics),
-                  engine.local, engine.ready, engine.authorized, engine.jitReady, engine.requiredFeaturesVerified else { return nil }
+                  engine.local, engine.ready, engine.authorized, engine.jitReady,
+                  engine.requiredFeaturesVerified else { return nil }
             let reports = evidence.filter { $0.key == key && $0.context == context }
             guard reports.count == 1, let report = reports.first else { return nil }
             return metrics(report, floor: minimumFPS, budget: memoryBudgetMiB)

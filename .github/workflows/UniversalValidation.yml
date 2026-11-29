@@ -92,6 +92,25 @@ jobs:
             git -C "$RUNNER_TEMP/source-$component" -c protocol.version=2 fetch --depth=1 --filter=blob:none --no-recurse-submodules "$url" "$revision"
             git -C "$RUNNER_TEMP/source-$component" cat-file -e "$revision^{commit}"
           done
+      - name: Verify upstream FEX guard-page null-state correction
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/fex-guard-contract"
+          relative=Source/Windows/Common/JITGuardPage.h
+          mkdir -p "$fixture/$(dirname "$relative")"
+          git -C "$RUNNER_TEMP/source-FEX" show "1dc6ed4932bd231df1c53dd7b8043ffdee0ac34a:$relative" > "$fixture/$relative"
+          if python3 scripts/test-fex-jit-guard.py "$fixture/$relative" > "$fixture/baseline.log" 2>&1; then
+            echo "Original guard unexpectedly passed" >&2; exit 1
+          fi
+          cat "$fixture/baseline.log"
+          grep -Fx '5/8 cases passed' "$fixture/baseline.log"
+          (cd "$fixture" && git apply --check "$GITHUB_WORKSPACE/mobile/fex-experiments/0002-jit-guard-null-state.patch" && git apply "$GITHUB_WORKSPACE/mobile/fex-experiments/0002-jit-guard-null-state.patch")
+          python3 scripts/test-fex-jit-guard.py "$fixture/$relative"
+          git init -q "$RUNNER_TEMP/proton-fex-reference"
+          git -C "$RUNNER_TEMP/proton-fex-reference" fetch --depth=1 --filter=blob:none --no-recurse-submodules https://github.com/FEX-Emu/FEX.git 14c92681f4d62cf84d901460e0358de09c8847a7
+          git -C "$RUNNER_TEMP/proton-fex-reference" show "14c92681f4d62cf84d901460e0358de09c8847a7:$relative" > "$fixture/upstream.h"
+          cmp "$fixture/upstream.h" "$fixture/$relative"
+          python3 scripts/test-fex-jit-guard.py "$fixture/upstream.h"
       - name: Check native D3D11 probe slots against pinned Wine IDL
         run: |
           git -C "$RUNNER_TEMP/source-wine" show ddf92babc5ba71f4586cc4713f5a8eb39f63d39b:include/d3d11.idl > "$RUNNER_TEMP/d3d11.idl"
