@@ -1,3 +1,4 @@
+import os
 import pathlib
 import struct
 import subprocess
@@ -9,9 +10,15 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class NativeProbeBuildTests(unittest.TestCase):
     def test_builds_64_bit_windows_gui_without_crt(self):
         with tempfile.TemporaryDirectory() as directory:
-            subprocess.run(['bash', str(ROOT / 'scripts/build-mobile-native-probe.sh'), directory], check=True)
+            command = ['bash', str(ROOT / 'scripts/build-mobile-native-probe.sh'), directory]
+            compiler = os.environ.get('GAMEBRIDGE_TEST_MINGW')
+            if compiler:
+                command.append(compiler)
+            subprocess.run(command, check=True)
             path = pathlib.Path(directory, 'GameBridge-native-smoke-x64.exe')
             data = path.read_bytes()
+            subprocess.run(command, check=True)
+            self.assertEqual(data, path.read_bytes(), 'Probe changed between identical builds')
             self.assertEqual(data[:2], b'MZ')
             pe = struct.unpack_from('<I', data, 0x3c)[0]
             self.assertEqual(data[pe:pe+4], b'PE\0\0')

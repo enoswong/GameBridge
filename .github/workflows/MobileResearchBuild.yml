@@ -1,5 +1,9 @@
 name: Mobile research native build
 on:
+  # Deliberate native acceptance checkpoint: not on every source commit.
+  push:
+    branches: [gamebridge-steamos-research]
+    paths: ['.github/workflows/MobileResearchBuild.yml']
   pull_request:
     branches: [codex/gamebridge-guided-steam]
     types: [labeled]
@@ -7,12 +11,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: gamebridge-mobile-native
+  group: gamebridge-mobile-native-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   native-source-build:
     # Standard public repository runner, matching the upstream SDK generation.
-    if: github.event_name == 'workflow_dispatch' || (github.head_ref == 'gamebridge-universal' && github.event.label.name == 'ios-native-build')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/gamebridge-steamos-research') || (github.head_ref == 'gamebridge-universal' && github.event.label.name == 'ios-native-build')
     runs-on: xcode-27
     timeout-minutes: 360
     env:
@@ -39,8 +43,31 @@ jobs:
           printf 'VC_REDIST_X64=%s\n' "$input" >> "$GITHUB_ENV"
       - name: Resolve all pinned source dependencies
         run: bash scripts/prepare-mobile-engine.sh --steam-first-prepare
+      - name: Test exact pinned macOS MinGW probe toolchain
+        run: |
+          set -euo pipefail
+          workspace="$(find "$GITHUB_WORKSPACE/build/mobile-research" -maxdepth 1 -type d -name 'madeira-*-steam-first-*' -print)"
+          test -n "$workspace"
+          test -d "$workspace"
+          ROOT="$workspace" bash "$workspace/tools/build/setup-llvm-mingw.sh"
+          compiler="$workspace/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin/x86_64-w64-mingw32-clang"
+          test -x "$compiler"
+          GAMEBRIDGE_TEST_MINGW="$compiler" python3 scripts/test-mobile-native-probe.py
+          python3 scripts/test-mobile-ipa-verifier.py
       - name: Compile mobile engine and validate local research IPA
         run: bash scripts/prepare-mobile-engine.sh --steam-first-build
+      - name: Record local package and engine identity
+        run: |
+          set -euo pipefail
+          workspace="$(find "$GITHUB_WORKSPACE/build/mobile-research" -maxdepth 1 -type d -name 'madeira-*-steam-first-*' -print)"
+          test -d "$workspace"
+          git rev-parse HEAD
+          git -C "$workspace" rev-parse HEAD
+          git -C "$workspace" submodule status --recursive
+          shasum -a 256 "$workspace/dist/Madeira.ipa" \
+            "$workspace/app/Madeira/arm64ec-windows/xtajit64.dll" \
+            "$workspace/app/Madeira/aarch64-windows/xtajit.dll" \
+            "$workspace/app/Madeira/gamebridge-probes/GameBridge-native-smoke-x64.exe"
       - name: Record final disk and toolchain diagnostics
         if: always()
         run: |

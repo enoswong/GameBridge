@@ -62,6 +62,9 @@ def verify(path, probe_source=None):
         require_arm64_executable(archive, ROOT + executable)
         require(pe_machine(archive, "arm64ec-windows/xtajit64.dll") in {0xa641, 0x8664},
                 "missing x64 translation module")
+        require(ROOT + "aarch64-windows/xtajit.dll" in names, "missing WoW64 translation module")
+        require(pe_machine(archive, "aarch64-windows/xtajit.dll") == 0xaa64,
+                "incorrect WoW64 translation module architecture")
         require(pe_machine(archive, "i386-windows/ntdll.dll") == 0x14c, "missing x86 guest runtime")
         for extension in ("JITHelper", "MemoryHost"):
             folder = ROOT + "PlugIns/Madeira" + extension + ".appex/"

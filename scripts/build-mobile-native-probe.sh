@@ -10,7 +10,7 @@ temp="$(mktemp -d)"
 trap 'rm -rf "$temp"' EXIT
 name=GameBridge-native-smoke-x64.exe
 if [[ $# == 2 ]]; then
-    "$2" -O2 -ffreestanding -fno-stack-protector -nostdlib -Wl,-e,mainCRTStartup -mwindows \
+    "$2" -O2 -ffreestanding -fno-stack-protector -nostdlib -Wl,-e,mainCRTStartup,--no-insert-timestamp -mwindows \
         "$source" -lkernel32 -luser32 -o "$temp/$name"
 else
     printf 'LIBRARY KERNEL32.dll\nEXPORTS\nExitProcess\nLoadLibraryW\nGetProcAddress\n' > "$temp/kernel32.def"

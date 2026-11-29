@@ -35,6 +35,7 @@ def entries():
         }),
         root + "Madeira": mach,
         root + "arm64ec-windows/xtajit64.dll": pe(0xa641),
+        root + "aarch64-windows/xtajit.dll": pe(0xaa64),
         root + "i386-windows/ntdll.dll": pe(0x14c),
         root + "prefix-template.tar.gz": b"synthetic",
         root + "gamebridge-probes/GameBridge-native-smoke-x64.exe": pe(0x8664),
@@ -96,6 +97,18 @@ class StructuralTests(unittest.TestCase):
         files = entries()
         del files[verifier.ROOT + "PlugIns/MadeiraJITHelper.appex/Info.plist"]
         with self.assertRaises(KeyError):
+            self.check_files(files)
+
+    def test_missing_wow64_translation_module(self):
+        files = entries()
+        del files[verifier.ROOT + "aarch64-windows/xtajit.dll"]
+        with self.assertRaisesRegex(ValueError, "missing WoW64"):
+            self.check_files(files)
+
+    def test_wrong_wow64_translation_module(self):
+        files = entries()
+        files[verifier.ROOT + "aarch64-windows/xtajit.dll"] = pe(0x8664)
+        with self.assertRaisesRegex(ValueError, "incorrect WoW64"):
             self.check_files(files)
 
     def test_wrong_x86_architecture(self):
