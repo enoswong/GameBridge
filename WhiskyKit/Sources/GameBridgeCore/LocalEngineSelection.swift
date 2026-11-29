@@ -118,8 +118,8 @@ public enum LocalEngineSelection {
         return Metrics(fps: median(warm.map(\.shownFPS)), p95: median(warm.map(\.p95ms)),
                        memory: peak)
     }
-    /// Only a measured baseline or a measured improvement can be selected automatically.
-    /// A missing baseline is not permission to launch an experimental engine.
+    // Only a measured baseline or a measured improvement can be selected automatically.
+    // A missing baseline is not permission to launch an experimental engine.
     // swiftlint:disable:next function_parameter_count
     public static func select(context: Context, baseline: Key, engines: [Engine], evidence: [Evidence],
                               minimumFPS: Double, memoryBudgetMiB: Double) -> Decision {

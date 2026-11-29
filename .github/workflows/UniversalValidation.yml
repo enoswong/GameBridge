@@ -111,6 +111,33 @@ jobs:
           git -C "$RUNNER_TEMP/proton-fex-reference" show "14c92681f4d62cf84d901460e0358de09c8847a7:$relative" > "$fixture/upstream.h"
           cmp "$fixture/upstream.h" "$fixture/$relative"
           python3 scripts/test-fex-jit-guard.py "$fixture/upstream.h"
+      - name: Verify FEX experiment variants on sparse pinned source
+        run: |
+          set -euo pipefail
+          bash -n scripts/experiment-fex-virtual-protect.sh
+          source="$RUNNER_TEMP/source-FEX"
+          workspace="$RUNNER_TEMP/madeira"
+          first=FEXCore/include/FEXCore/Utils/AllocatorHooks.h
+          second=Source/Windows/Common/JITGuardPage.h
+          git -C "$source" sparse-checkout init --no-cone
+          git -C "$source" sparse-checkout set --no-cone "/$first" "/$second"
+          git -C "$source" checkout --detach 1dc6ed4932bd231df1c53dd7b8043ffdee0ac34a
+          mkdir -p "$workspace/FEX"
+          cp -a "$source/." "$workspace/FEX/"
+          for variant in protect guard both; do
+            bash scripts/experiment-fex-virtual-protect.sh --check "$workspace" "$variant"
+            git -C "$workspace/FEX" diff --exit-code HEAD -- "$first" "$second"
+          done
+          git -C "$workspace/FEX" apply "$GITHUB_WORKSPACE/mobile/fex-experiments/0002-jit-guard-null-state.patch"
+          bash scripts/experiment-fex-virtual-protect.sh --check "$workspace" guard
+          bash scripts/experiment-fex-virtual-protect.sh --check "$workspace" both
+          if bash scripts/experiment-fex-virtual-protect.sh --check "$workspace" protect; then
+            echo "Unselected guard patch unexpectedly accepted"; exit 1
+          fi
+          printf '\n// unrelated change\n' >> "$workspace/FEX/$second"
+          if bash scripts/experiment-fex-virtual-protect.sh --check "$workspace" both; then
+            echo "Conflicting header unexpectedly accepted"; exit 1
+          fi
       - name: Check native D3D11 probe slots against pinned Wine IDL
         run: |
           git -C "$RUNNER_TEMP/source-wine" show ddf92babc5ba71f4586cc4713f5a8eb39f63d39b:include/d3d11.idl > "$RUNNER_TEMP/d3d11.idl"
