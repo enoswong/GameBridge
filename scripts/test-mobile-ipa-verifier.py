@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Synthetic structural fixtures only; no actual IPA or guest is executed."""
 import importlib.util
+import hashlib
 import pathlib
 import plistlib
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 script = pathlib.Path(__file__).with_name("verify-mobile-research-ipa.py")
@@ -34,7 +36,9 @@ def entries():
         root + "Madeira": mach,
         root + "arm64ec-windows/xtajit64.dll": pe(0xa641),
         root + "i386-windows/ntdll.dll": pe(0x14c),
-        root + "prefix-template.tar.gz": b"synthetic"
+        root + "prefix-template.tar.gz": b"synthetic",
+        root + "gamebridge-probes/GameBridge-native-smoke-x64.exe": pe(0x8664),
+        **{root + name: name.encode("ascii") for name in verifier.LANGUAGE_BLOBS}
     }
     for name in ("JITHelper", "MemoryHost"):
         folder = root + "PlugIns/Madeira" + name + ".appex/"
@@ -52,10 +56,41 @@ class StructuralTests(unittest.TestCase):
             with zipfile.ZipFile(path, "w") as archive:
                 for name, data in files.items():
                     archive.writestr(name, data)
-            verifier.verify(path)
+            # Synthetic language fixtures, not assertions about the actual upstream blobs.
+            expected = {name: hashlib.sha1(
+                b"blob " + str(len(name)).encode("ascii") + b"\0" + name.encode("ascii")
+            ).hexdigest() for name in verifier.LANGUAGE_BLOBS}
+            with patch.object(verifier, "LANGUAGE_BLOBS", expected):
+                verifier.verify(path)
 
     def test_valid_structure(self):
         self.check_files(entries())
+
+    def test_missing_language_resources(self):
+        for resource in verifier.LANGUAGE_BLOBS:
+            with self.subTest(resource=resource):
+                files = entries()
+                del files[verifier.ROOT + resource]
+                with self.assertRaisesRegex(ValueError, "missing language resource"):
+                    self.check_files(files)
+
+    def test_changed_language_resource(self):
+        files = entries()
+        files[verifier.ROOT + "fonts-ja/NotoSansCJKhk-Regular.otf"] = b"wrong"
+        with self.assertRaisesRegex(ValueError, "language resource digest"):
+            self.check_files(files)
+
+    def test_wrong_probe_architecture(self):
+        files = entries()
+        files[verifier.ROOT + "gamebridge-probes/GameBridge-native-smoke-x64.exe"] = pe(0x14c)
+        with self.assertRaisesRegex(ValueError, "native probe architecture"):
+            self.check_files(files)
+
+    def test_missing_probe(self):
+        files = entries()
+        del files[verifier.ROOT + "gamebridge-probes/GameBridge-native-smoke-x64.exe"]
+        with self.assertRaisesRegex(ValueError, "missing native probe"):
+            self.check_files(files)
 
     def test_missing_jit_helper(self):
         files = entries()
