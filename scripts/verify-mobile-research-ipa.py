@@ -8,6 +8,16 @@ import zipfile
 
 BUNDLE = "org.enostudio.gamebridge.research"
 ROOT = "Payload/Madeira.app/"
+# Exact Git blob identities from prepare-mobile-cjk-fonts.sh.
+LANGUAGE_BLOBS = {
+    "fonts-ja/NotoSansCJKsc-Regular.otf": "dc15562470b4f842321894787a0d066879ccff8b",
+    "fonts-ja/NotoSansCJKhk-Regular.otf": "e28d5f1e78db9039ee432a78d31b566dc3a00d27",
+    "fonts-ja/LICENSE-NotoSansCJK-OFL.txt": "d952d62c065f3f35fb83a173496e90b21525aef3",
+    "nls/c_850.nls": "7b8fcaee181db36c3dc85eb89490b8cb8c1a22b1",
+    "nls/c_10000.nls": "80f8055857aa3e8b1ac96f686f92f745482918fd",
+}
+PROBE = "gamebridge-probes/GameBridge-native-smoke-x64.exe"
+
 
 
 def require(condition, message):
@@ -36,7 +46,7 @@ def require_arm64_executable(archive, name):
             "not a thin arm64 Mach-O executable: " + name)
 
 
-def verify(path):
+def verify(path, probe_source=None):
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         require(len(names) == len(set(names)), "duplicate ZIP entries")
@@ -64,10 +74,29 @@ def verify(path):
                 ext = plistlib.loads(archive.read(name))
                 require(ext["CFBundleIdentifier"].startswith(BUNDLE + "."), "extension identity mismatch")
         require(ROOT + "prefix-template.tar.gz" in names, "missing Windows prefix template")
+        for name, expected in LANGUAGE_BLOBS.items():
+            require(ROOT + name in names, "missing language resource: " + name)
+            entry = archive.getinfo(ROOT + name)
+            require(0 < entry.file_size <= 20_000_000, "invalid language resource size: " + name)
+            digest = hashlib.sha1(b"blob " + str(entry.file_size).encode("ascii") + b"\0")
+            with archive.open(entry) as stream:
+                for chunk in iter(lambda: stream.read(65536), b""):
+                    digest.update(chunk)
+            require(digest.hexdigest() == expected, "language resource digest mismatch: " + name)
+        require(ROOT + PROBE in names, "missing native probe")
+        require(pe_machine(archive, PROBE) == 0x8664, "incorrect native probe architecture")
+        if probe_source is not None:
+            with open(probe_source, "rb") as stream:
+                expected_probe = hashlib.file_digest(stream, "sha256").hexdigest()
+            with archive.open(ROOT + PROBE) as stream:
+                actual_probe = hashlib.file_digest(stream, "sha256").hexdigest()
+            require(actual_probe == expected_probe, "bundled native probe differs from build output")
     with open(path, "rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
     print("Research IPA structure verified (not a device or signing test). SHA256:", digest)
 
 
 if __name__ == "__main__":
-    verify(sys.argv[1])
+    if len(sys.argv) not in (2, 3):
+        sys.exit("Usage: verify-mobile-research-ipa.py IPA [BUILT_PROBE]")
+    verify(sys.argv[1], sys.argv[2] if len(sys.argv) == 3 else None)
