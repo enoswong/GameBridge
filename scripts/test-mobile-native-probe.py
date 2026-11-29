@@ -24,6 +24,8 @@ class NativeProbeBuildTests(unittest.TestCase):
             self.assertIn(b'USER32.dll', data)
             self.assertIn('繁體中文測試'.encode('utf-16le'), data)
             self.assertIn('简体中文测试'.encode('utf-16le'), data)
+            self.assertIn('GameBridge D3D11 READBACK PASS'.encode('utf-16le'), data)
+            self.assertIn('GameBridge D3D11 READBACK FAIL'.encode('utf-16le'), data)
 
 if __name__ == '__main__':
     unittest.main()
