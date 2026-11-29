@@ -28,7 +28,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
              .navigationBarTitleDisplayMode(.inline)
              .toolbarBackground(.regularMaterial, for: .navigationBar)
              // The library keeps a material bar only before iOS 26. From iOS 26 the
-@@ -1399,12 +1409,381 @@
+@@ -1399,12 +1409,464 @@
              }
              // A Home Screen shortcut (madeira://play?exe=...) starts its library entry,
              // now or, from a cold start, once the library is up.
@@ -170,25 +170,108 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +        }
 +    }
 +
-+    // Install only verified build-time resources; preserve user-installed fonts.
++    // BEGIN GameBridge font registry merge
++    func gameBridgeMergeFontAliases(_ registry: String, aliases: [String: String]) -> String? {
++        guard registry.hasPrefix("WINE REGISTRY Version 2\n"), !registry.contains("\r"),
++              !registry.utf8.contains(0), !aliases.isEmpty else { return nil }
++        let header = "[Software\\\\Wine\\\\Fonts\\\\Replacements]"
++        var lines = registry.components(separatedBy: "\n")
++        let sections = lines.indices.filter { index in
++            let line = lines[index].lowercased()
++            let key = header.lowercased()
++            return line == key || line.hasPrefix(key + " ")
++        }
++        guard sections.count <= 1 else { return nil }
++        let start: Int
++        if let existing = sections.first {
++            start = existing
++        } else {
++            if lines.last == "" { lines.removeLast() }
++            lines.append("")
++            lines.append(header)
++            start = lines.count - 1
++            lines.append("")
++        }
++        let end = lines.indices.dropFirst(start + 1).first { lines[$0].hasPrefix("[") } ?? lines.count
++        var insertAt = start + 1
++        while insertAt < end && lines[insertAt].hasPrefix("#") { insertAt += 1 }
++        var additions: [String] = []
++        for (name, family) in aliases.sorted(by: { $0.key < $1.key }) {
++            let key = "\"\(name)\"="
++            if lines[(start + 1)..<end].contains(where: { $0.lowercased().hasPrefix(key.lowercased()) }) { continue }
++            additions.append(key + "\"\(family)\"")
++        }
++        if additions.isEmpty { return registry }
++        lines.insert(contentsOf: additions, at: insertAt)
++        let result = lines.joined(separator: "\n")
++        return result.hasSuffix("\n") ? result : result + "\n"
++    }
++    // END GameBridge font registry merge
++
++    // Install verified build-time resources and add only missing GDI font aliases.
 +    private func gameBridgePrepareChineseFonts(prefix: URL) {
++        guard wine_process_is_running() == 0, wineserver_is_running() == 0 else { return }
 +        let fm = FileManager.default
 +        guard let resources = Bundle.main.resourceURL?.appendingPathComponent("fonts-ja") else { return }
-+        let fonts = prefix.appendingPathComponent("drive_c/windows/Fonts")
++        let root = prefix.resolvingSymlinksInPath()
++        let fonts = root.appendingPathComponent("drive_c/windows/Fonts")
 +        let names = ["NotoSansCJKsc-Regular.otf", "NotoSansCJKhk-Regular.otf"]
 +        do {
++            guard fonts.resolvingSymlinksInPath().path == fonts.path else {
++                LogStore.shared.log("[gamebridge-fonts] redirected font directory; no changes")
++                return
++            }
 +            try fm.createDirectory(at: fonts, withIntermediateDirectories: true)
++            var aliases: [String: String] = [:]
 +            for name in names {
 +                let source = resources.appendingPathComponent(name)
 +                let target = fonts.appendingPathComponent(name)
-+                if fm.fileExists(atPath: target.path) { continue }
-+                guard fm.fileExists(atPath: source.path) else {
-+                    LogStore.shared.log("[gamebridge-fonts] bundled resource missing: \(name)")
++                guard fm.fileExists(atPath: source.path),
++                      target.resolvingSymlinksInPath().path == target.path else {
++                    LogStore.shared.log("[gamebridge-fonts] resource missing or redirected: \(name)")
 +                    continue
 +                }
-+                try fm.copyItem(at: source, to: target)
-+                LogStore.shared.log("[gamebridge-fonts] installed \(name)")
++                if !fm.fileExists(atPath: target.path) {
++                    try fm.copyItem(at: source, to: target)
++                    LogStore.shared.log("[gamebridge-fonts] installed \(name)")
++                }
++                let attributes = try target.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
++                guard attributes.isRegularFile == true, attributes.isSymbolicLink == false,
++                      fm.contentsEqual(atPath: source.path, andPath: target.path) else {
++                    LogStore.shared.log("[gamebridge-fonts] custom or nonmatching resource preserved: \(name)")
++                    continue
++                }
++                if name == names[0] {
++                    for alias in ["Microsoft YaHei", "Microsoft YaHei UI", "SimSun", "NSimSun", "SimHei"] {
++                        aliases[alias] = "Noto Sans CJK SC"
++                    }
++                } else {
++                    for alias in ["Microsoft JhengHei", "Microsoft JhengHei UI", "MingLiU", "PMingLiU", "MingLiU_HKSCS"] {
++                        aliases[alias] = "Noto Sans CJK HK"
++                    }
++                }
 +            }
++            guard !aliases.isEmpty else { return }
++            let registry = root.appendingPathComponent("user.reg")
++            let attributes = try registry.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
++            guard attributes.isRegularFile == true, attributes.isSymbolicLink == false,
++                  let size = attributes.fileSize, size > 0, size <= 16 * 1024 * 1024 else { return }
++            let previous = try String(contentsOf: registry, encoding: .utf8)
++            guard let updated = gameBridgeMergeFontAliases(previous, aliases: aliases) else {
++                LogStore.shared.log("[gamebridge-fonts] registry format not recognized; no changes")
++                return
++            }
++            guard previous != updated else { return }
++            let backup = root.appendingPathComponent("user.reg.gamebridge-fonts-v1.bak")
++            guard backup.resolvingSymlinksInPath().path == backup.path else { return }
++            if !fm.fileExists(atPath: backup.path) {
++                try fm.copyItem(at: registry, to: backup)
++            } else {
++                let existing = try backup.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
++                guard existing.isRegularFile == true, existing.isSymbolicLink == false else { return }
++            }
++            try updated.write(to: registry, atomically: true, encoding: .utf8)
++            LogStore.shared.log("[gamebridge-fonts] missing CJK GDI aliases installed; existing mappings preserved")
 +        } catch {
 +            LogStore.shared.log("[gamebridge-fonts] installation incomplete: \(error.localizedDescription)")
 +        }
@@ -413,7 +496,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
      /// verticalSizeClass: iPad is .regular in BOTH orientations, so the size-class
      /// test kept the portrait tooling (badges, buttons, log) on screen after
      /// rotating. On iPad the keyboard is excluded from the measurement, otherwise
-@@ -2765,10 +3144,43 @@
+@@ -2765,10 +3227,43 @@
          MadeiraExtensionProbe.runIfRequested()   /* ml1310: env.MADEIRA_EXT_PROBE = 1 only */
  
          // Start a main thread heartbeat to diagnose hang

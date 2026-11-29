@@ -165,6 +165,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test packages
         run: swift test --package-path WhiskyKit
+      - name: Test CJK registry alias merge
+        run: python3 scripts/test-mobile-font-aliases.py
       - name: Typecheck portable core for iOS simulator
         run: |
           xcrun --sdk iphonesimulator swiftc \
