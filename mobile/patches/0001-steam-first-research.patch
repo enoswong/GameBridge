@@ -213,7 +213,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +        }
 +        let prefix = documents.appendingPathComponent("wine")
 +        let drive = prefix.appendingPathComponent("drive_c", isDirectory: true).resolvingSymlinksInPath()
-+        let directory = drive.appendingPathComponent("GameBridgeDiagnostics-v2", isDirectory: true)
++        let directory = drive.appendingPathComponent("GameBridgeDiagnostics-v3", isDirectory: true)
 +        let target = directory.appendingPathComponent(name)
 +        do {
 +            guard fm.fileExists(atPath: drive.path),
