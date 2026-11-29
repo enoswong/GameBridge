@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - gamebridge-native-performance
+      - gamebridge-steamos-research
   pull_request:
     branches:
       - codex/gamebridge-guided-steam
