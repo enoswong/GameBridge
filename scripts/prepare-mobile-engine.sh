@@ -102,6 +102,7 @@ if [[ "$mode" == *build ]]; then
     (cd "$workspace" && env -u GITHUB_ACTIONS -u MADEIRA_RUNTIME_REUSE -u MADEIRA_RUNTIME_SDK \
         JOBS="${JOBS:-3}" VC_REDIST_X64="$vc_input" bash tools/build-ipa.sh)
     if [[ "$research_ui" == 1 ]]; then
-        python3 "$root/scripts/verify-mobile-research-ipa.py" "$workspace/dist/Madeira.ipa"
+        python3 "$root/scripts/verify-mobile-research-ipa.py" "$workspace/dist/Madeira.ipa" \
+            "$workspace/app/Madeira/gamebridge-probes/GameBridge-native-smoke-x64.exe"
     fi
 fi
