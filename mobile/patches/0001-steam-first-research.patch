@@ -28,7 +28,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
              .navigationBarTitleDisplayMode(.inline)
              .toolbarBackground(.regularMaterial, for: .navigationBar)
              // The library keeps a material bar only before iOS 26. From iOS 26 the
-@@ -1399,12 +1409,464 @@
+@@ -1399,12 +1409,492 @@
              }
              // A Home Screen shortcut (madeira://play?exe=...) starts its library entry,
              // now or, from a cold start, once the library is up.
@@ -45,6 +45,8 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
  
 -    /// The developer interface. Orientation comes from the view's own shape, not
 +    @State private var gameBridgeShowLibrary = false
++    @State private var gameBridgeDesktopGames: [DockGame] = []
++    @State private var gameBridgeGamesScanned = false
 +    @State private var gameBridgeGPU = false
 +    @State private var gameBridgeV8 = false
 +    @State private var gameBridgeConfigStatus = ""
@@ -125,6 +127,23 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                Text("Runs a bundled Windows test directly, without starting Steam.")
 +                    .font(.caption).foregroundStyle(.secondary)
 +
++                DisclosureGroup("Installed Steam games · launch without browsing") {
++                    Button("Refresh installed games") {
++                        gameBridgeDesktopGames = LibraryEntry.gameBridgeInstalledDesktopGames()
++                        gameBridgeGamesScanned = true
++                    }
++                    if gameBridgeGamesScanned && gameBridgeDesktopGames.isEmpty {
++                        Text("No fully installed games found in this client's local Steam library.")
++                            .font(.caption)
++                    }
++                    ForEach(gameBridgeDesktopGames) { game in
++                        Button(game.name) { gameBridgeOpenSteam(appID: game.id) }
++                            .buttonStyle(.bordered)
++                    }
++                    Text("Uses the original Steam client and its normal sign-in and licence checks. Steam may still show its UI.")
++                        .font(.caption).foregroundStyle(.secondary)
++                }
++                .disabled(gameBridgePreparing || library.startingJIT != nil || library.launching)
 +                Button("Open experimental native game library") {
 +                    gameBridgeShowLibrary = true
 +                }
@@ -355,7 +374,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +        }
 +    }
 +
-+    private func gameBridgeOpenSteam(launch: Bool = true) {
++    private func gameBridgeOpenSteam(launch: Bool = true, appID: Int? = nil) {
 +        guard !gameBridgePreparing, library.current == nil, library.startingJIT == nil,
 +              !library.launching, !VCRedistModel.shared.busy,
 +              wine_process_is_running() == 0, wineserver_is_running() == 0 else { return }
@@ -397,7 +416,16 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                      wineserver_is_running() == 0 else { throw SteamRuntimeFiles.Failure.activeSession }
 +                if launch {
 +                    gameBridgeStage = "Requesting local Windows Steam session"
-+                    launchLibraryEntry(.bigPictureEntry)
++                    var entry = LibraryEntry.bigPictureEntry
++                    if let appID {
++                        guard LibraryEntry.gameBridgeInstalledDesktopGames().contains(where: { $0.id == appID }) else {
++                            library.error = "Steam no longer lists this game as fully installed locally."
++                            gameBridgeStage = "Game launch refused"
++                            return
++                        }
++                        entry.gameBridgeAppLaunchID = appID
++                    }
++                    launchLibraryEntry(entry)
 +                } else {
 +                    gameBridgeStage = "Component preparation complete; Steam not started"
 +                }
@@ -496,7 +524,14 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
      /// verticalSizeClass: iPad is .regular in BOTH orientations, so the size-class
      /// test kept the portrait tooling (badges, buttons, log) on screen after
      /// rotating. On iPad the keyboard is excluded from the measurement, otherwise
-@@ -2765,10 +3227,43 @@
+@@ -2645,5 +3135,5 @@
+         }
+         // ml2021: Big Picture's batch exists only once written; the preflight checks the file.
+-        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch() {
++        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch(appID: entry.gameBridgeAppLaunchID) {
+             library.error = "Big Picture needs Madeira Dock's Steam components (Settings › Steam) to start from."
+             return
+@@ -2765,10 +3255,43 @@
          MadeiraExtensionProbe.runIfRequested()   /* ml1310: env.MADEIRA_EXT_PROBE = 1 only */
  
          // Start a main thread heartbeat to diagnose hang
@@ -559,7 +594,16 @@ diff --git a/app/Madeira/Library.swift b/app/Madeira/Library.swift
      /// The interface the next start uses.
      static var preferNew: Bool {
          guard let stored = UserDefaults.standard.string(forKey: key), ["new", "old"].contains(stored) else { return startup.useNew }
-@@ -586,7 +579,7 @@
+@@ -239,5 +232,7 @@
+     /// ml2021: Valve's client in Big Picture, inside the Wine desktop (the library's
+     /// Big Picture button; C:\big-picture.bat, written at every launch).
+-    var bigPicture: Bool?
++    var bigPicture: Bool?
++    // Explicit official desktop-client launch, not Dock.
++    var gameBridgeAppLaunchID: Int?
+     /// Touch controls' opacity (0.15...1, nil = 0.7) and overall size (0.5...2,
+     /// nil = 1) in this game's sessions.
+@@ -586,7 +581,7 @@
      /// .steamBigPicture) carries the launcher-chain memory lines a 64-bit Chromium
      /// host needs and the swap tier with the donor pool.
      static var bigPictureEntry: LibraryEntry {
@@ -568,7 +612,7 @@ diff --git a/app/Madeira/Library.swift b/app/Madeira/Library.swift
          entry.id = bigPictureID; entry.bigPicture = true; entry.graphicsAPI = "Steam"; entry.launchMode = "desktop"
          return entry
      }
-@@ -626,64 +619,44 @@
+@@ -626,64 +621,84 @@
      var listedInLibrary: Bool { bigPicture != true || Self.bigPictureShown }
      /// The button is offered when Big Picture's folder has a client, or the Dock's steam.exe
      /// can seed one.
@@ -636,7 +680,41 @@ diff --git a/app/Madeira/Library.swift b/app/Madeira/Library.swift
 -        return true
 -    }
 -
-+    static func writeBigPictureBatch() -> Bool {
++    // BEGIN GameBridge Steam argument policy
++    static func gameBridgeSteamArguments(appID: Int?, gpu: Bool) -> String? {
++        let gpuArgs = gpu ? "" : " -cef-disable-gpu"
++        guard let appID else { return gpuArgs }
++        guard appID > 0, UInt64(appID) < UInt64(UInt32.max) else { return nil }
++        return gpuArgs + " -silent -applaunch \(appID)"
++    }
++    // END GameBridge Steam argument policy
++
++    // Only the isolated desktop client's own fully installed local games.
++    static func gameBridgeInstalledDesktopGames() -> [DockGame] {
++        let fm = FileManager.default
++        let library = "Program Files/Steam Big Picture/steamapps"
++        let drive = MadeiraDock.drive.resolvingSymlinksInPath()
++        let folder = drive.appendingPathComponent(library)
++        guard folder.resolvingSymlinksInPath().path == folder.path,
++              let names = try? fm.contentsOfDirectory(atPath: folder.path) else { return [] }
++        var games: [DockGame] = []
++        for name in names.sorted().prefix(2000) where name.hasPrefix("appmanifest_") && name.hasSuffix(".acf") {
++            let manifest = folder.appendingPathComponent(name)
++            guard let attrs = try? manifest.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
++                  attrs.isRegularFile == true, attrs.isSymbolicLink == false,
++                  let size = attrs.fileSize, size > 0, size <= 1 << 20,
++                  let data = try? Data(contentsOf: manifest),
++                  let game = MadeiraDock.game(manifest: data, library: library),
++                  name == "appmanifest_\(game.id).acf", game.installed else { continue }
++            let install = folder.appendingPathComponent("common").appendingPathComponent(game.installDir)
++            guard install.resolvingSymlinksInPath().path == install.path,
++                  (try? install.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
++            games.append(game)
++        }
++        return games.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
++    }
++
++    static func writeBigPictureBatch(appID: Int? = nil) -> Bool {
 +        guard steamClientInstalled, let folder = bigPictureFolder,
 +              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
 +            LogStore.shared.log("[gamebridge-steam] isolated client is missing", level: .error)
@@ -645,6 +723,11 @@ diff --git a/app/Madeira/Library.swift b/app/Madeira/Library.swift
 +        // The research desktop uses a separate client, not the pinned Dock install.
 +        // Do not disable Chromium sandboxing or prevent Steam security updates.
 +        let gpu = MadeiraConfig.flag("MADEIRA_BIG_PICTURE_GPU", fallback: false)
++        guard let args = gameBridgeSteamArguments(appID: appID, gpu: gpu),
++              appID == nil || gameBridgeInstalledDesktopGames().contains(where: { $0.id == appID }) else {
++            LogStore.shared.log("[gamebridge-steam] requested app is not installed or invalid", level: .error)
++            return false
++        }
 +        LogStore.shared.log("[gamebridge-steam] CEF GPU acceleration requested=\(gpu ? 1 : 0)")
 +        listMadeiraLibraries(in: folder)
 +        let bat = [
@@ -652,7 +735,7 @@ diff --git a/app/Madeira/Library.swift b/app/Madeira/Library.swift
 +            "rem GameBridge desktop Steam research",
 +            "start \"\" \"C:\\windows\\system32\\services.exe\"",
 +            "cd /d \"\(folder.windows)\"",
-+            "\"\(folder.windows)\\steam.exe\"" + (gpu ? "" : " -cef-disable-gpu"),
++            "\"\(folder.windows)\\steam.exe\"" + args,
 +        ].joined(separator: "\r\n") + "\r\n"
 +        let path = documents.appendingPathComponent("wine/drive_c/big-picture.bat")
 +        do {
@@ -662,12 +745,20 @@ diff --git a/app/Madeira/Library.swift b/app/Madeira/Library.swift
 +                                level: .error)
 +            return false
 +        }
-+        LogStore.shared.log("[gamebridge-steam] starting genuine desktop client")
++        if let appID { LogStore.shared.log("[gamebridge-steam] requesting official Steam launch app=\(appID)") }
++        else { LogStore.shared.log("[gamebridge-steam] starting genuine desktop client") }
 +        return true
 +    }
      /// ml2230: Big Picture's client lists the games Madeira installed. Its libraryfolders.vdf
      /// (config/, the one Valve's client reads, and its steamapps/ copy) gets Madeira's Steam
      /// library (the Dock client's folder, where downloads go) and the libraries on connected
+@@ -866,5 +881,5 @@
+             }
+         }
+-        if bigPicture == true { Self.writeBigPictureBatch() }   // ml2021: the batch the desktop-mode launch runs
++        // The batch was written and validated in startLibraryEntry. Do not overwrite it here.
+         let parent = desktop == true ? nil : epicParent
+         let command = desktop == true ? (exe: "explorer.exe", args: launchArguments) : launchCommand(parent: parent)
 diff --git a/app/Madeira/MadeiraApp.swift b/app/Madeira/MadeiraApp.swift
 --- a/app/Madeira/MadeiraApp.swift
 +++ b/app/Madeira/MadeiraApp.swift

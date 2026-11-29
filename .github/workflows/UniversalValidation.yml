@@ -167,6 +167,8 @@ jobs:
         run: swift test --package-path WhiskyKit
       - name: Test CJK registry alias merge
         run: python3 scripts/test-mobile-font-aliases.py
+      - name: Test official Steam launch argument policy
+        run: python3 scripts/test-mobile-steam-launch-arguments.py
       - name: Typecheck portable core for iOS simulator
         run: |
           xcrun --sdk iphonesimulator swiftc \
