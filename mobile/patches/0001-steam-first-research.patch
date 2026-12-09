@@ -28,7 +28,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
              .navigationBarTitleDisplayMode(.inline)
              .toolbarBackground(.regularMaterial, for: .navigationBar)
              // The library keeps a material bar only before iOS 26. From iOS 26 the
-@@ -1399,12 +1409,492 @@
+@@ -1399,12 +1409,520 @@
              }
              // A Home Screen shortcut (madeira://play?exe=...) starts its library entry,
              // now or, from a cold start, once the library is up.
@@ -374,6 +374,34 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +        }
 +    }
 +
++    // Bind the existing Steam request and native observations on the UI actor.
++    // No completion callback is available; the lifecycle controller observes Wine.
++    @MainActor
++    private func gameBridgeRuntimeBridge() -> some MadeiraRuntimeBridge {
++        GameBridgeContentRuntime(
++            openSteam: {
++                guard !gameBridgePreparing, library.current == nil, library.startingJIT == nil,
++                      !library.launching, !VCRedistModel.shared.busy,
++                      wine_process_is_running() == 0, wineserver_is_running() == 0,
++                      SigningStatus.current.debuggable else {
++                    throw GameBridgeContentRuntime.Failure.launchRefused
++                }
++                gameBridgeOpenSteam()
++            },
++            pending: { gameBridgePreparing || library.launching || library.startingJIT != nil }
++        )
++    }
++
++    /// Explicit research-only composition; no automatic engine selection or launch.
++    @MainActor
++    private func gameBridgeResearchCoordinator(
++        baseline: LocalEngineSelection.Key, rollback: ResearchFileRollback, journal: URL
++    ) -> LocalEngineLaunchCoordinator {
++        let lifecycle = MadeiraProcessControl(baseline: baseline, runtime: gameBridgeRuntimeBridge())
++        let control = ResearchRollbackProcessControl(baseline: baseline, rollback: rollback, lifecycle: lifecycle)
++        return LocalEngineLaunchCoordinator(baseline: baseline, control: control, journal: journal)
++    }
++
 +    private func gameBridgeOpenSteam(launch: Bool = true, appID: Int? = nil) {
 +        guard !gameBridgePreparing, library.current == nil, library.startingJIT == nil,
 +              !library.launching, !VCRedistModel.shared.busy,
@@ -524,14 +552,14 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
      /// verticalSizeClass: iPad is .regular in BOTH orientations, so the size-class
      /// test kept the portrait tooling (badges, buttons, log) on screen after
      /// rotating. On iPad the keyboard is excluded from the measurement, otherwise
-@@ -2645,5 +3135,5 @@
+@@ -2645,5 +3163,5 @@
          }
          // ml2021: Big Picture's batch exists only once written; the preflight checks the file.
 -        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch() {
 +        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch(appID: entry.gameBridgeAppLaunchID) {
              library.error = "Big Picture needs Madeira Dock's Steam components (Settings › Steam) to start from."
              return
-@@ -2765,10 +3255,43 @@
+@@ -2765,10 +3283,43 @@
          MadeiraExtensionProbe.runIfRequested()   /* ml1310: env.MADEIRA_EXT_PROBE = 1 only */
  
          // Start a main thread heartbeat to diagnose hang
