@@ -80,6 +80,47 @@ public actor LocalEngineLaunchCoordinator {
         return key
     }
 
+    // Caller holds the existing fixture transaction lock. No suspension or second lock.
+    // The injectable writer is internal for deterministic partial-write failure tests.
+    static func publishJournalLocked(
+        _ key: LocalEngineSelection.Key, at marker: URL,
+        writer: (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
+    ) throws {
+        let bytes = try JSONEncoder().encode(key)
+        guard bytes.count <= 16 * 1024, !key.engine.isEmpty,
+              !key.revision.isEmpty, !key.profile.isEmpty else { throw Failure.invalidJournal }
+        let root = marker.deletingLastPathComponent()
+        let directory = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { throw publicationError() }
+        defer { _ = Darwin.close(directory) }
+        let temporary = root.appendingPathComponent(".gamebridge-session-" + UUID().uuidString + ".tmp")
+        let descriptor = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                                     mode_t(0o600))
+        guard descriptor >= 0 else { throw publicationError() }
+        defer { _ = Darwin.close(descriptor) }
+        var published = false
+        defer {
+            // Only remove the temporary entry created by this invocation, never an older orphan.
+            if !published { _ = Darwin.unlink(temporary.path) }
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        try writer(handle, bytes)
+        guard fsync(descriptor) == 0 else { throw publicationError() }
+        guard try Data(contentsOf: temporary) == bytes else { throw Failure.invalidJournal }
+        // Darwin exclusive rename is mandatory. Never fall back to an overwriting rename.
+        guard renamex_np(temporary.path, marker.path, UInt32(RENAME_EXCL)) == 0 else {
+            if errno == EEXIST || errno == ENOTEMPTY || errno == EISDIR { throw Failure.recoveryRequired }
+            throw publicationError()
+        }
+        published = true
+        // If this fails, retain the complete published marker and refuse to start Wine.
+        guard fsync(directory) == 0 else { throw publicationError() }
+    }
+
+    private static func publicationError() -> NSError {
+        NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+
     private func researchControl() throws -> ResearchRollbackProcessControl {
         guard let research = control as? ResearchRollbackProcessControl else {
             throw ResearchFileRollback.Failure.unsafePath
@@ -105,8 +146,7 @@ public actor LocalEngineLaunchCoordinator {
             ) { rollback in
                 guard try Self.recordedBaselineLocked(at: marker) == nil else { throw Failure.recoveryRequired }
                 guard try ResearchRollbackProcessControl.verifyTransaction(rollback) else { throw Failure.notRestored }
-                // Without overwriting protects against a newly created entry, even outside the cooperative protocol.
-                try JSONEncoder().encode(key).write(to: marker, options: .withoutOverwriting)
+                try Self.publishJournalLocked(key, at: marker)
                 return try Self.journalIdentity(at: marker, baseline: key)
             }
             try await control.startBaseline(baseline)

@@ -57,6 +57,69 @@ final class ResearchSessionTransactionTests: XCTestCase {
         XCTAssertEqual(try snapshot(root), before)
     }
 
+    private func temporaryJournals(_ root: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: root.path).filter {
+            $0.hasPrefix(".gamebridge-session-") && $0.hasSuffix(".tmp")
+        }
+    }
+
+    @MainActor func testLaunchPublishesCompleteJournal() async throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let journal = root.appendingPathComponent("session.json")
+        let lifecycle = TransactionLifecycle()
+        let control = ResearchRollbackProcessControl(
+            baseline: key, rollback: try ResearchFileRollback(root: root), lifecycle: lifecycle)
+        let coordinator = LocalEngineLaunchCoordinator(baseline: key, control: control, journal: journal)
+        try await coordinator.launch(.init(selected: key, reason: .verifiedBaseline))
+        XCTAssertEqual(try JSONDecoder().decode(LocalEngineSelection.Key.self, from: Data(contentsOf: journal)), key)
+        let attributes = try FileManager.default.attributesOfItem(atPath: journal.path)
+        XCTAssertEqual(attributes[.type] as? FileAttributeType, .typeRegular)
+        XCTAssertEqual((attributes[.referenceCount] as? NSNumber)?.intValue, 1)
+        XCTAssertTrue(try temporaryJournals(root).isEmpty)
+        XCTAssertEqual(lifecycle.starts, 1)
+    }
+
+    func testExclusivePublicationPreservesDanglingLink() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let journal = root.appendingPathComponent("session.json")
+        let target = root.appendingPathComponent("missing")
+        let rollback = try ResearchFileRollback(root: root)
+        // Exercise the actual exclusive rename, not just launch's initial lstat guard.
+        try FileManager.default.createSymbolicLink(at: journal, withDestinationURL: target)
+        XCTAssertThrowsError(try rollback.withExclusiveLock {
+            try LocalEngineLaunchCoordinator.publishJournalLocked(key, at: journal)
+        }) { error in
+            guard case LocalEngineLaunchCoordinator.Failure.recoveryRequired = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: journal.path), target.path)
+        XCTAssertTrue(try temporaryJournals(root).isEmpty)
+    }
+
+    func testPartialTemporaryWriteFailureLeavesNoJournal() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let journal = root.appendingPathComponent("session.json")
+        let rollback = try ResearchFileRollback(root: root)
+        let orphan = root.appendingPathComponent(".gamebridge-session-orphan.tmp")
+        let original = Data("previous interrupted write".utf8)
+        try original.write(to: orphan)
+        XCTAssertThrowsError(try rollback.withExclusiveLock {
+            try LocalEngineLaunchCoordinator.publishJournalLocked(key, at: journal) { handle, _ in
+                try handle.write(contentsOf: Data("{".utf8))
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }) { error in
+            XCTAssertEqual((error as NSError).code, CocoaError.fileWriteUnknown.rawValue)
+        }
+        XCTAssertNil(try LocalEngineLaunchCoordinator.recordedBaseline(at: journal))
+        XCTAssertEqual(try temporaryJournals(root), [orphan.lastPathComponent])
+        XCTAssertEqual(try Data(contentsOf: orphan), original)
+    }
+
     #if os(macOS)
     @MainActor private func holdLock(_ root: URL) throws -> (Process, Pipe) {
         guard FileManager.default.isExecutableFile(atPath: "/usr/bin/python3") else {
