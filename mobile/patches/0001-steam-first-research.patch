@@ -28,7 +28,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
              .navigationBarTitleDisplayMode(.inline)
              .toolbarBackground(.regularMaterial, for: .navigationBar)
              // The library keeps a material bar only before iOS 26. From iOS 26 the
-@@ -1399,12 +1409,520 @@
+@@ -1399,12 +1409,546 @@
              }
              // A Home Screen shortcut (madeira://play?exe=...) starts its library entry,
              // now or, from a cold start, once the library is up.
@@ -51,6 +51,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +    @State private var gameBridgeV8 = false
 +    @State private var gameBridgeConfigStatus = ""
 +    @State private var gameBridgePreparing = false
++    @State private var gameBridgePreparationTask: Task<Void, Never>?
 +    @State private var gameBridgeAuditMessage = ""
 +    @State private var gameBridgeStage = "Ready to check"
 +    @State private var gameBridgeSupportStatus = ""
@@ -388,7 +389,19 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                }
 +                gameBridgeOpenSteam()
 +            },
-+            pending: { gameBridgePreparing || library.launching || library.startingJIT != nil }
++            pending: { gameBridgePreparing || library.launching || library.startingJIT != nil },
++            wineRunning: { wine_process_is_running() != 0 },
++            serverRunning: { wineserver_is_running() != 0 },
++            cancelPreparation: {
++                // Only the owned preparation task is cancellable, never a handed-off launch.
++                guard gameBridgePreparing, !library.launching, library.startingJIT == nil,
++                      library.current == nil, wine_process_is_running() == 0,
++                      wineserver_is_running() == 0, let task = gameBridgePreparationTask else {
++                    return false
++                }
++                task.cancel()
++                return true
++            }
 +        )
 +    }
 +
@@ -402,6 +415,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +        return LocalEngineLaunchCoordinator(baseline: baseline, control: control, journal: journal)
 +    }
 +
++    @MainActor
 +    private func gameBridgeOpenSteam(launch: Bool = true, appID: Int? = nil) {
 +        guard !gameBridgePreparing, library.current == nil, library.startingJIT == nil,
 +              !library.launching, !VCRedistModel.shared.busy,
@@ -414,9 +428,13 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +        }
 +        gameBridgeAuditMessage = ""
 +        gameBridgePreparing = true
-+        Task { @MainActor in
-+            defer { gameBridgePreparing = false }
++        gameBridgePreparationTask = Task { @MainActor in
++            defer {
++                gameBridgePreparationTask = nil
++                gameBridgePreparing = false
++            }
 +            do {
++                try Task.checkCancellation()
 +                guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
 +                    throw SteamRuntimeFiles.Failure.prefixMissing
 +                }
@@ -424,11 +442,13 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                gameBridgeStage = "Checking and preparing official Steam components…"
 +                gameBridgeRecordSteamHealth(phase: "before-preparation")
 +                try await SteamRuntimeInstaller.shared.prepareDesktopBootstrap(prefix: prefix)
++                try Task.checkCancellation()
 +                gameBridgePrepareChineseFonts(prefix: prefix)
 +                gameBridgeRecordSteamHealth(phase: "after-preparation")
 +                guard LibraryEntry.steamClientInstalled else { throw SteamRuntimeFiles.Failure.invalidPackage }
 +                gameBridgeStage = "Checking game dependencies…"
 +                await gameBridgeAudit(prefix: prefix)
++                try Task.checkCancellation()
 +                if gameBridgeAutoPrepareVC {
 +                    gameBridgeStage = "Preparing Visual C++ runtimes…"
 +                    do {
@@ -453,10 +473,16 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                        }
 +                        entry.gameBridgeAppLaunchID = appID
 +                    }
++                    // Last cancellation check and ownership handoff are synchronous on MainActor.
++                    try Task.checkCancellation()
++                    gameBridgePreparationTask = nil
 +                    launchLibraryEntry(entry)
 +                } else {
++                    try Task.checkCancellation()
 +                    gameBridgeStage = "Component preparation complete; Steam not started"
 +                }
++            } catch is CancellationError {
++                gameBridgeStage = "Steam preparation cancelled before launch"
 +            } catch {
 +                gameBridgeStage = "Preparation incomplete"
 +                gameBridgeRecordSteamHealth(phase: "preparation-failed")
@@ -552,14 +578,14 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
      /// verticalSizeClass: iPad is .regular in BOTH orientations, so the size-class
      /// test kept the portrait tooling (badges, buttons, log) on screen after
      /// rotating. On iPad the keyboard is excluded from the measurement, otherwise
-@@ -2645,5 +3163,5 @@
+@@ -2645,5 +3189,5 @@
          }
          // ml2021: Big Picture's batch exists only once written; the preflight checks the file.
 -        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch() {
 +        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch(appID: entry.gameBridgeAppLaunchID) {
              library.error = "Big Picture needs Madeira Dock's Steam components (Settings › Steam) to start from."
              return
-@@ -2765,10 +3283,43 @@
+@@ -2765,10 +3309,43 @@
          MadeiraExtensionProbe.runIfRequested()   /* ml1310: env.MADEIRA_EXT_PROBE = 1 only */
  
          // Start a main thread heartbeat to diagnose hang

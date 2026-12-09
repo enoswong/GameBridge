@@ -96,7 +96,7 @@ jobs:
           git -C "$RUNNER_TEMP/madeira" apply --check "$GITHUB_WORKSPACE/mobile/patches/"*.patch
           git -C "$RUNNER_TEMP/madeira" apply "$GITHUB_WORKSPACE/mobile/patches/"*.patch
           git -C "$RUNNER_TEMP/madeira" diff --stat
-          for name in RuntimeDependencyPolicy PortableWindowsImportReader PortableLegacyGameAudit SteamDirectoryAudit MobileSupportCatalog MadeiraProcessControl LocalEngineLaunchCoordinator LocalEngineSelection LocalEngineSession ResearchFileRollback; do
+          for name in RuntimeDependencyPolicy PortableWindowsImportReader PortableLegacyGameAudit SteamDirectoryAudit MobileSupportCatalog MadeiraProcessControl LocalEngineLaunchCoordinator LocalEngineSelection LocalEngineSession ResearchFileRollback GameBridgeContentRuntime; do
             cmp "$GITHUB_WORKSPACE/WhiskyKit/Sources/GameBridgeCore/$name.swift" "$RUNNER_TEMP/madeira/app/Madeira/$name.swift"
           done
       - name: Check pinned engine source revisions
