@@ -46,7 +46,8 @@ final class ResearchSessionTemporaryCleanupTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: dangling.path), missing.path)
         let attributes = try FileManager.default.attributesOfItem(atPath: directory.path)
         XCTAssertEqual(attributes[.type] as? FileAttributeType, .typeDirectory)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(".gamebridge-rollback.lock").path))
+        let lock = root.appendingPathComponent(".gamebridge-rollback.lock")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: lock.path))
     }
 
     func testCleanupBoundedAndNeverInterpretsTemporaryAsJournal() throws {
