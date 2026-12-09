@@ -100,6 +100,26 @@ final class GameBridgeContentRuntimeTests: XCTestCase {
         XCTAssertFalse(try bridge.observe().idle)
     }
 
+    @MainActor func testWineAppearingDuringCancellationIsNotSuccess() async throws {
+        let fixture = PreparationFixture()
+        fixture.preparing = true
+        let bridge = GameBridgeContentRuntime(
+            openSteam: {}, pending: { fixture.preparing },
+            wineRunning: { fixture.wineRunning }, serverRunning: { fixture.serverRunning },
+            cancelPreparation: {
+                fixture.cancelRequests += 1
+                fixture.preparing = false
+                fixture.wineRunning = true
+                return true
+            })
+        do {
+            try await bridge.requestStop()
+            XCTFail("Wine activity after cancellation request accepted as idle")
+        } catch GameBridgeContentRuntime.Failure.stopEntryUnavailable {}
+        XCTAssertEqual(fixture.cancelRequests, 1)
+        XCTAssertFalse(try bridge.observe().idle)
+    }
+
     @MainActor func testCancellationTimeoutAndIdleNoOp() async throws {
         let fixture = PreparationFixture()
         try await fixture.bridge().requestStop()
