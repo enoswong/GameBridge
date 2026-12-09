@@ -1,0 +1,54 @@
+[
+  {
+    "variant": "baseline",
+    "source_sha": "bd5160bcc576d58d8087161941927922024453d0",
+    "fex_revision": "1dc6ed4932bd231df1c53dd7b8043ffdee0ac34a",
+    "toolchain": "Xcode 27.1 / iPhoneOS 27.1 / arm64",
+    "run_id": 48264379782,
+    "job_id": 148165955100,
+    "protect_header": "0bb751a8e4effe0ebb731fa90f3d26c648a5b4c76945bdac91545284aaea172e",
+    "guard_header": "ac36804642730c23e6e90d62745a12988dddcfa6c6ffa8bb05eef55772b5d518",
+    "ipa": "fc67a67512698f90b7eaa554e60243a14dfd5154741e64da8becafae3c819d0a",
+    "xtajit64": "34724b947d893f879ec5fcef1de5860ccbc1699cc5c35a91da3e8982c502f09b",
+    "xtajit": "42237d0e8389b683600615081e1024e173202994e739273f1a025d41fa4a2514"
+  },
+  {
+    "variant": "protect",
+    "source_sha": "bd5160bcc576d58d8087161941927922024453d0",
+    "fex_revision": "1dc6ed4932bd231df1c53dd7b8043ffdee0ac34a",
+    "toolchain": "Xcode 27.1 / iPhoneOS 27.1 / arm64",
+    "run_id": 48264379782,
+    "job_id": 148165954584,
+    "protect_header": "855194cc527e4be4afb697285a3d8b52c68ca87b640cd76410aa6c942e52b5ed",
+    "guard_header": "ac36804642730c23e6e90d62745a12988dddcfa6c6ffa8bb05eef55772b5d518",
+    "ipa": "3308b9cc326eb5237c98d43e03716457d706ec5080f13ba08ab251e5f47d24d0",
+    "xtajit64": "74b4de1042b1dcba67d3dd6c54fd15616fd2f257baa5442fcb26c0b58df0693f",
+    "xtajit": "97345b0352f756648ffe82e24faffef3cf8b0a03cc1d7a98e367efbb6110d47e"
+  },
+  {
+    "variant": "guard",
+    "source_sha": "bd5160bcc576d58d8087161941927922024453d0",
+    "fex_revision": "1dc6ed4932bd231df1c53dd7b8043ffdee0ac34a",
+    "toolchain": "Xcode 27.1 / iPhoneOS 27.1 / arm64",
+    "run_id": 48264379782,
+    "job_id": 148165955007,
+    "protect_header": "0bb751a8e4effe0ebb731fa90f3d26c648a5b4c76945bdac91545284aaea172e",
+    "guard_header": "3aeb63f527af464458d4618236103d1772e062655f775fd0c99fb00beb80a2b6",
+    "ipa": "8772f77de19dd87f9a66778d6657c87064af4a295ec367b518c06f3adb02c02e",
+    "xtajit64": "6df145334d782d69019bbde4e6b602d7abaeb2bae70b92fbd252d4ca9ea564df",
+    "xtajit": "7dbfcca40414d95e7b9d3b7c56e8a9d2e6b95584ed03f76db7c9892ec1a703e4"
+  },
+  {
+    "variant": "both",
+    "source_sha": "bd5160bcc576d58d8087161941927922024453d0",
+    "fex_revision": "1dc6ed4932bd231df1c53dd7b8043ffdee0ac34a",
+    "toolchain": "Xcode 27.1 / iPhoneOS 27.1 / arm64",
+    "run_id": 48264379782,
+    "job_id": 148165954998,
+    "protect_header": "855194cc527e4be4afb697285a3d8b52c68ca87b640cd76410aa6c942e52b5ed",
+    "guard_header": "3aeb63f527af464458d4618236103d1772e062655f775fd0c99fb00beb80a2b6",
+    "ipa": "ce629303b9ef7d1c02ded5f26888b513f6e15c9292d94f23043d405dddbd68bb",
+    "xtajit64": "76102fb391bfa7dc4492facad436a093de86fe30387558cada6b98b51a2d976d",
+    "xtajit": "2bd6e9cb08d732896088eb8eea06708cd8702b555ed62f74cb4679f8c1da1fdc"
+  }
+]
