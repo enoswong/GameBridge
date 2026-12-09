@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import pathlib
 import unittest
 
@@ -17,6 +18,12 @@ def fixture():
 
 
 class IdentityTests(unittest.TestCase):
+    def test_recorded_native_build(self):
+        path = pathlib.Path(__file__).resolve().parents[1] / "mobile/fex-experiments/build-identities-48264379782.json"
+        rows = json.loads(path.read_text())
+        self.assertEqual(audit.verify(rows)["status"], "DISTINCT_IDENTITIES")
+        self.assertEqual({r["run_id"] for r in rows}, {48264379782})
+
     def test_distinct(self):
         self.assertEqual(audit.verify(fixture())["status"], "DISTINCT_IDENTITIES")
 
