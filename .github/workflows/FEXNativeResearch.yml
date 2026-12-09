@@ -1,0 +1,106 @@
+name: FEX isolated native research matrix
+on:
+  push:
+    branches: [gamebridge-steamos-research]
+    paths:
+      - '.github/workflows/FEXNativeResearch.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'enoswong/GameBridge' && github.ref == 'refs/heads/gamebridge-steamos-research'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        variant: [baseline, protect, guard, both]
+    runs-on: macos-15
+    timeout-minutes: 240
+    env:
+      VARIANT: ${{ matrix.variant }}
+      JOBS: '3'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: research-${{ matrix.variant }}
+      - name: Prepare pinned isolated source and runtime
+        working-directory: research-${{ matrix.variant }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          xcodebuild -version
+          df -h .
+          input="$RUNNER_TEMP/vc_redist.x64.exe"
+          bash scripts/fetch-mobile-vcruntime.sh --fetch "$input"
+          printf 'VC_REDIST_X64=%s\n' "$input" >> "$GITHUB_ENV"
+          bash scripts/prepare-mobile-engine.sh --steam-first-prepare
+          overlay="$(cat mobile/patches/000{1,2,3}-*.patch | git hash-object --stdin)"
+          workspace="$PWD/build/mobile-research/madeira-fbad430410b4075192166172447c859714726de9-steam-first-$overlay"
+          test -d "$workspace/FEX"
+          printf 'RESEARCH_WORKSPACE=%s\n' "$workspace" >> "$GITHUB_ENV"
+          printf 'FEX revision: '
+          git -C "$workspace/FEX" rev-parse HEAD
+          test "$(git -C "$workspace/FEX" rev-parse HEAD)" = 1dc6ed4932bd231df1c53dd7b8043ffdee0ac34a
+          git -C "$workspace/FEX" diff --exit-code HEAD
+      - name: Apply only selected experimental source patches
+        working-directory: research-${{ matrix.variant }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fex="$RESEARCH_WORKSPACE/FEX"
+          first=FEXCore/include/FEXCore/Utils/AllocatorHooks.h
+          second=Source/Windows/Common/JITGuardPage.h
+          if [[ "$VARIANT" != baseline ]]; then
+            bash scripts/experiment-fex-virtual-protect.sh --check "$RESEARCH_WORKSPACE" "$VARIANT"
+          fi
+          case "$VARIANT" in
+            baseline) ;;
+            protect|guard|both)
+              if [[ "$VARIANT" == protect || "$VARIANT" == both ]]; then
+                git -C "$fex" apply "$PWD/mobile/fex-experiments/0001-win32-virtual-protect-contract.patch"
+              fi
+              if [[ "$VARIANT" == guard || "$VARIANT" == both ]]; then
+                git -C "$fex" apply "$PWD/mobile/fex-experiments/0002-jit-guard-null-state.patch"
+              fi ;;
+            *) exit 2 ;;
+          esac
+          cp "$fex/$first" "$RUNNER_TEMP/expected-protect.h"
+          cp "$fex/$second" "$RUNNER_TEMP/expected-guard.h"
+          git -C "$fex" diff --stat HEAD
+          shasum -a 256 "$RUNNER_TEMP/expected-protect.h" "$RUNNER_TEMP/expected-guard.h"
+      - name: Compile full local research IPA
+        working-directory: research-${{ matrix.variant }}
+        shell: bash
+        run: bash scripts/prepare-mobile-engine.sh --steam-first-build
+      - name: Verify final variant and packaged module identity
+        working-directory: research-${{ matrix.variant }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fex="$RESEARCH_WORKSPACE/FEX"
+          cmp "$RUNNER_TEMP/expected-protect.h" "$fex/FEXCore/include/FEXCore/Utils/AllocatorHooks.h"
+          cmp "$RUNNER_TEMP/expected-guard.h" "$fex/Source/Windows/Common/JITGuardPage.h"
+          python3 - "$RESEARCH_WORKSPACE" <<'PY'
+          import hashlib, pathlib, sys, zipfile
+          root = pathlib.Path(sys.argv[1])
+          ipa = root / "dist/Madeira.ipa"
+          with zipfile.ZipFile(ipa) as archive:
+              for name in ("arm64ec-windows/xtajit64.dll", "aarch64-windows/xtajit.dll"):
+                  with (root / "app/Madeira" / name).open("rb") as source:
+                      expected = hashlib.file_digest(source, "sha256").hexdigest()
+                  with archive.open("Payload/Madeira.app/" + name) as bundled:
+                      actual = hashlib.file_digest(bundled, "sha256").hexdigest()
+                  if actual != expected:
+                      raise SystemExit("Packaged module mismatch: " + name)
+                  print(name, actual)
+          with ipa.open("rb") as stream:
+              print("IPA SHA256:", hashlib.file_digest(stream, "sha256").hexdigest())
+          PY
+          echo "Local build only; no signing, installation or performance acceptance."
+      - name: Final diagnostics
+        if: always()
+        run: df -h
+# No artifact upload, release, signing changes, or persistent cache enablement.
