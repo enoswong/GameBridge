@@ -12,7 +12,9 @@ public protocol LocalEngineProcessControl: Sendable {
 
 /// Durable recovery marker. The caller must supply a private app-owned directory.
 public actor LocalEngineLaunchCoordinator {
-    public enum Failure: Error { case recoveryRequired, notRestored, busy, invalidJournal, noActiveLease, sessionNotRunning }
+    public enum Failure: Error {
+        case recoveryRequired, notRestored, busy, invalidJournal, noActiveLease, sessionNotRunning
+    }
     private let session: LocalEngineSession
     private let baseline: LocalEngineSelection.Key
     private let control: any LocalEngineProcessControl

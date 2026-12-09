@@ -823,7 +823,7 @@ diff --git a/app/Madeira/LocalEngineLaunchCoordinator.swift b/app/Madeira/LocalE
 new file mode 100644
 --- /dev/null
 +++ b/app/Madeira/LocalEngineLaunchCoordinator.swift
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,142 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +import Foundation
 +
@@ -838,7 +838,9 @@ new file mode 100644
 +
 +/// Durable recovery marker. The caller must supply a private app-owned directory.
 +public actor LocalEngineLaunchCoordinator {
-+    public enum Failure: Error { case recoveryRequired, notRestored, busy, invalidJournal, noActiveLease, sessionNotRunning }
++    public enum Failure: Error {
++        case recoveryRequired, notRestored, busy, invalidJournal, noActiveLease, sessionNotRunning
++    }
 +    private let session: LocalEngineSession
 +    private let baseline: LocalEngineSelection.Key
 +    private let control: any LocalEngineProcessControl
