@@ -55,6 +55,7 @@ jobs:
         run: |
           python3 scripts/test-fex-cache-research.py
           python3 scripts/test-fex-unixlib-research.py
+          python3 scripts/test-fex-file-rollback.py
           python3 scripts/test-fex-build-identities.py
       - name: Test physical FEX evidence matrix gate
         run: python3 scripts/test-fex-device-matrix.py
@@ -110,6 +111,10 @@ jobs:
             git -C "$RUNNER_TEMP/source-$component" -c protocol.version=2 fetch --depth=1 --filter=blob:none --no-recurse-submodules "$url" "$revision"
             git -C "$RUNNER_TEMP/source-$component" cat-file -e "$revision^{commit}"
           done
+      - name: Extract pinned UnixLib source evidence
+        run: |
+          python3 scripts/extract-fex-unixlib-source.py "$RUNNER_TEMP/source-FEX" > "$RUNNER_TEMP/fex-unixlib-evidence.json"
+          cat "$RUNNER_TEMP/fex-unixlib-evidence.json"
       - name: Verify upstream FEX guard-page null-state correction
         run: |
           set -euo pipefail
