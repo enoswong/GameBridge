@@ -827,7 +827,7 @@ diff --git a/app/Madeira/LocalEngineLaunchCoordinator.swift b/app/Madeira/LocalE
 new file mode 100644
 --- /dev/null
 +++ b/app/Madeira/LocalEngineLaunchCoordinator.swift
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,189 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +import Foundation
 +import Darwin
@@ -964,21 +964,7 @@ new file mode 100644
 +        guard active != nil || expected != nil else { return }
 +        try await control.stop()
 +        try await research.withSessionTransaction(journal: marker, key: key, requireIdle: true) { rollback in
-+            if let expected {
-+                guard try Self.journalIdentity(at: marker, baseline: key) == expected else {
-+                    throw Failure.invalidJournal
-+                }
-+            } else {
-+                guard try Self.recordedBaselineLocked(at: marker) == nil else { throw Failure.invalidJournal }
-+            }
-+            try ResearchRollbackProcessControl.restoreTransaction(rollback)
-+            guard try ResearchRollbackProcessControl.verifyTransaction(rollback) else { throw Failure.notRestored }
-+            if let expected {
-+                guard try Self.journalIdentity(at: marker, baseline: key) == expected else {
-+                    throw Failure.invalidJournal
-+                }
-+                try FileManager.default.removeItem(at: marker)
-+            }
++            try Self.restoreSessionLocked(rollback, marker: marker, key: key, expected: expected)
 +        }
 +        if let lease = active {
 +            if case .running = await session.state { try await session.didFail(lease) }
@@ -986,6 +972,26 @@ new file mode 100644
 +            active = nil
 +        }
 +        launchedJournalIdentity = nil
++    }
++
++    private static func restoreSessionLocked(
++        _ rollback: ResearchFileRollback, marker: URL, key: LocalEngineSelection.Key, expected: JournalIdentity?
++    ) throws {
++        if let expected {
++            guard try journalIdentity(at: marker, baseline: key) == expected else {
++                throw Failure.invalidJournal
++            }
++        } else {
++            guard try recordedBaselineLocked(at: marker) == nil else { throw Failure.invalidJournal }
++        }
++        try ResearchRollbackProcessControl.restoreTransaction(rollback)
++        guard try ResearchRollbackProcessControl.verifyTransaction(rollback) else { throw Failure.notRestored }
++        if let expected {
++            guard try journalIdentity(at: marker, baseline: key) == expected else {
++                throw Failure.invalidJournal
++            }
++            try FileManager.default.removeItem(at: marker)
++        }
 +    }
 +
 +    public func finish() async throws {
@@ -1431,13 +1437,13 @@ new file mode 100644
 +    }
 +}
 +
-+/// Adds real file recovery to an explicitly supplied process controller.
-+/// No Madeira implementation is supplied here; process lifecycle remains the caller's responsibility.
 +// The real runtime must support synchronous observation on the UI actor inside the file lock.
 +protocol ResearchIdleObservation: Sendable {
 +    @MainActor func researchIsStopped() throws -> Bool
 +}
 +
++/// Adds real file recovery to an explicitly supplied process controller.
++/// No Madeira implementation is supplied here; process lifecycle remains the caller's responsibility.
 +public struct ResearchRollbackProcessControl: LocalEngineProcessControl {
 +    private let baseline: LocalEngineSelection.Key
 +    private let rollback: ResearchFileRollback

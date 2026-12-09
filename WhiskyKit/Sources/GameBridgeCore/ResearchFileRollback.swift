@@ -172,13 +172,13 @@ public struct ResearchFileRollback: Sendable {
     }
 }
 
-/// Adds real file recovery to an explicitly supplied process controller.
-/// No Madeira implementation is supplied here; process lifecycle remains the caller's responsibility.
 // The real runtime must support synchronous observation on the UI actor inside the file lock.
 protocol ResearchIdleObservation: Sendable {
     @MainActor func researchIsStopped() throws -> Bool
 }
 
+/// Adds real file recovery to an explicitly supplied process controller.
+/// No Madeira implementation is supplied here; process lifecycle remains the caller's responsibility.
 public struct ResearchRollbackProcessControl: LocalEngineProcessControl {
     private let baseline: LocalEngineSelection.Key
     private let rollback: ResearchFileRollback

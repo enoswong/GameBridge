@@ -134,21 +134,7 @@ public actor LocalEngineLaunchCoordinator {
         guard active != nil || expected != nil else { return }
         try await control.stop()
         try await research.withSessionTransaction(journal: marker, key: key, requireIdle: true) { rollback in
-            if let expected {
-                guard try Self.journalIdentity(at: marker, baseline: key) == expected else {
-                    throw Failure.invalidJournal
-                }
-            } else {
-                guard try Self.recordedBaselineLocked(at: marker) == nil else { throw Failure.invalidJournal }
-            }
-            try ResearchRollbackProcessControl.restoreTransaction(rollback)
-            guard try ResearchRollbackProcessControl.verifyTransaction(rollback) else { throw Failure.notRestored }
-            if let expected {
-                guard try Self.journalIdentity(at: marker, baseline: key) == expected else {
-                    throw Failure.invalidJournal
-                }
-                try FileManager.default.removeItem(at: marker)
-            }
+            try Self.restoreSessionLocked(rollback, marker: marker, key: key, expected: expected)
         }
         if let lease = active {
             if case .running = await session.state { try await session.didFail(lease) }
@@ -156,6 +142,26 @@ public actor LocalEngineLaunchCoordinator {
             active = nil
         }
         launchedJournalIdentity = nil
+    }
+
+    private static func restoreSessionLocked(
+        _ rollback: ResearchFileRollback, marker: URL, key: LocalEngineSelection.Key, expected: JournalIdentity?
+    ) throws {
+        if let expected {
+            guard try journalIdentity(at: marker, baseline: key) == expected else {
+                throw Failure.invalidJournal
+            }
+        } else {
+            guard try recordedBaselineLocked(at: marker) == nil else { throw Failure.invalidJournal }
+        }
+        try ResearchRollbackProcessControl.restoreTransaction(rollback)
+        guard try ResearchRollbackProcessControl.verifyTransaction(rollback) else { throw Failure.notRestored }
+        if let expected {
+            guard try journalIdentity(at: marker, baseline: key) == expected else {
+                throw Failure.invalidJournal
+            }
+            try FileManager.default.removeItem(at: marker)
+        }
     }
 
     public func finish() async throws {
