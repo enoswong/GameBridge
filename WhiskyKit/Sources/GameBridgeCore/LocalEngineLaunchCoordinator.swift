@@ -146,6 +146,7 @@ public actor LocalEngineLaunchCoordinator {
             ) { rollback in
                 guard try Self.recordedBaselineLocked(at: marker) == nil else { throw Failure.recoveryRequired }
                 guard try ResearchRollbackProcessControl.verifyTransaction(rollback) else { throw Failure.notRestored }
+                try rollback.cleanSessionTemporariesLocked()
                 try Self.publishJournalLocked(key, at: marker)
                 return try Self.journalIdentity(at: marker, baseline: key)
             }

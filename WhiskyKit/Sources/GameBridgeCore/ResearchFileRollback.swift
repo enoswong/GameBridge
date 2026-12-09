@@ -99,6 +99,54 @@ public struct ResearchFileRollback: Sendable {
         return try operation()
     }
 
+    // Caller holds the fixture lock. Limit each pass to 128 removals and 4096 inspected entries.
+    // Never interpret temporary content as a session record.
+    func cleanSessionTemporariesLocked() throws {
+        try validateRoot()
+        let directory = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { throw Failure.unsafePath }
+        defer { _ = Darwin.close(directory) }
+        let scanDescriptor = dup(directory)
+        guard scanDescriptor >= 0 else { throw Failure.unsafePath }
+        guard let stream = fdopendir(scanDescriptor) else {
+            _ = Darwin.close(scanDescriptor)
+            throw Failure.unsafePath
+        }
+        defer { _ = closedir(stream) }
+        var removed = 0
+        for _ in 0..<4096 {
+            errno = 0
+            guard let entry = readdir(stream) else {
+                if errno != 0 { throw Failure.unsafePath }
+                break
+            }
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) {
+                    String(validatingUTF8: $0)
+                }
+            }
+            guard let name, Self.isSessionTemporaryName(name) else { continue }
+            var info = stat()
+            guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
+                  (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1 else { continue }
+            // unlinkat is relative to the opened directory and never follows a link.
+            guard unlinkat(directory, name, 0) == 0 else { throw Failure.unsafePath }
+            removed += 1
+            if removed == 128 { break }
+        }
+        if removed > 0, fsync(directory) != 0 { throw Failure.unsafePath }
+    }
+
+    private static func isSessionTemporaryName(_ name: String) -> Bool {
+        let prefix = ".gamebridge-session-"
+        let suffix = ".tmp"
+        guard name.hasPrefix(prefix), name.hasSuffix(suffix),
+              name.utf8.count == prefix.utf8.count + 36 + suffix.utf8.count else { return false }
+        let token = String(name.dropFirst(prefix.count).dropLast(suffix.count))
+        guard let uuid = UUID(uuidString: token) else { return false }
+        return token.lowercased() == uuid.uuidString.lowercased()
+    }
+
     public func prepare() throws -> [String: String] {
         try withExclusiveLock { try prepareLocked() }
     }

@@ -71,6 +71,8 @@ final class ResearchSessionTransactionTests: XCTestCase {
         let control = ResearchRollbackProcessControl(
             baseline: key, rollback: try ResearchFileRollback(root: root), lifecycle: lifecycle)
         let coordinator = LocalEngineLaunchCoordinator(baseline: key, control: control, journal: journal)
+        let orphan = root.appendingPathComponent(".gamebridge-session-" + UUID().uuidString + ".tmp")
+        try Data("{".utf8).write(to: orphan)
         try await coordinator.launch(.init(selected: key, reason: .verifiedBaseline))
         XCTAssertEqual(try JSONDecoder().decode(LocalEngineSelection.Key.self, from: Data(contentsOf: journal)), key)
         let attributes = try FileManager.default.attributesOfItem(atPath: journal.path)
