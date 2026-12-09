@@ -51,6 +51,10 @@ jobs:
           if-no-files-found: error
       - name: Test offline iPhone performance audit
         run: python3 scripts/test-mobile-session-audit.py
+      - name: Test disabled FEX cache research and build identity audit
+        run: |
+          python3 scripts/test-fex-cache-research.py
+          python3 scripts/test-fex-build-identities.py
       - name: Test physical FEX evidence matrix gate
         run: python3 scripts/test-fex-device-matrix.py
       - name: Test shown-frame and thermal audit
