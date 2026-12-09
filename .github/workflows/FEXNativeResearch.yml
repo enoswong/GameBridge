@@ -15,7 +15,7 @@ jobs:
       max-parallel: 2
       matrix:
         variant: [baseline, protect, guard, both]
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 240
     env:
       VARIANT: ${{ matrix.variant }}
@@ -32,6 +32,9 @@ jobs:
           set -euo pipefail
           git rev-parse HEAD
           xcodebuild -version
+          xcodebuild -version | grep -Fx 'Xcode 27.1'
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.1
+          test "$(uname -m)" = arm64
           df -h .
           input="$RUNNER_TEMP/vc_redist.x64.exe"
           bash scripts/fetch-mobile-vcruntime.sh --fetch "$input"
