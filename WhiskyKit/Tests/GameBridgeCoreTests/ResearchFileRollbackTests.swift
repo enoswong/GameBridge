@@ -123,6 +123,37 @@ final class ResearchFileRollbackTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: journal.path))
     }
 
+    func testInvalidSessionJournalPreservedWithoutRestoringFiles() async throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try seed(root)
+        let journal = root.appendingPathComponent("session.json")
+        let target = root.appendingPathComponent("journal-target.json")
+        try JSONEncoder().encode(key).write(to: target)
+        try Data("changed".utf8).write(to: root.appendingPathComponent(names[0]))
+        let before = try snapshot(root)
+        let control = ResearchRollbackProcessControl(
+            baseline: key, rollback: try ResearchFileRollback(root: root), lifecycle: ResearchFixtureLifecycle())
+        for linked in [false, true] {
+            if linked {
+                try FileManager.default.createSymbolicLink(at: journal, withDestinationURL: target)
+            } else {
+                try Data("invalid json".utf8).write(to: journal)
+            }
+            let original = try Data(contentsOf: journal)
+            let coordinator = LocalEngineLaunchCoordinator(baseline: key, control: control, journal: journal)
+            do {
+                try await coordinator.recover()
+                XCTFail("Invalid session journal accepted")
+            } catch LocalEngineLaunchCoordinator.Failure.invalidJournal {}
+            XCTAssertEqual(try snapshot(root), before)
+            XCTAssertEqual(try Data(contentsOf: journal), original)
+            let attributes = try FileManager.default.attributesOfItem(atPath: journal.path)
+            XCTAssertEqual(attributes[.type] as? FileAttributeType, linked ? .typeSymbolicLink : .typeRegular)
+            try FileManager.default.removeItem(at: journal)
+        }
+    }
+
     private func snapshot(_ root: URL) throws -> [String: String] {
         var result: [String: String] = [:]
         for path in names + names.map({ ".rollback/" + $0 }) + [".rollback/journal.json"] {

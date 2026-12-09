@@ -28,7 +28,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
              .navigationBarTitleDisplayMode(.inline)
              .toolbarBackground(.regularMaterial, for: .navigationBar)
              // The library keeps a material bar only before iOS 26. From iOS 26 the
-@@ -1399,12 +1409,725 @@
+@@ -1399,12 +1409,811 @@
              }
              // A Home Screen shortcut (madeira://play?exe=...) starts its library entry,
              // now or, from a cold start, once the library is up.
@@ -57,6 +57,8 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +    @State private var gameBridgeCoordinatorBusy = false
 +    @State private var gameBridgeCoordinatorMessage = ""
 +    @State private var gameBridgeCoordinatorReady = false
++    @State private var gameBridgeRecoveryReady = false
++    @State private var gameBridgeRecoveryMessage = ""
 +    @State private var gameBridgeCoordinator: LocalEngineLaunchCoordinator?
 +    @State private var gameBridgeAuditMessage = ""
 +    @State private var gameBridgeStage = "Ready to check"
@@ -93,6 +95,13 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                Text(gameBridgeResearchIdle ? gameBridgeCoordinatorMessage : "Research launch requires idle Wine.")
 +                    .font(.caption).foregroundStyle(.secondary)
 +                .task { gameBridgeRefreshResearchReadiness() }
++                Button("Recover research session") {
++                    gameBridgeRecoverResearch()
++                }
++                .buttonStyle(.bordered)
++                .disabled(!gameBridgeRecoveryReady || !gameBridgeResearchIdle || gameBridgeCoordinatorBusy)
++                Text(gameBridgeRecoveryStatus)
++                    .font(.caption).foregroundStyle(.secondary)
 +                if gameBridgePreparing {
 +                    ProgressView(gameBridgeStage)
 +                    if gameBridgeCanCancelPreparation {
@@ -484,11 +493,12 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +    }
 +
 +    private enum GameBridgeResearchFailure: LocalizedError {
-+        case missingFixture, invalidRollback, recoveryRequired, notIdle, missingEvidence
++        case missingFixture, invalidRollback, recoveryRequired, notIdle, missingEvidence, missingJournal
 +
 +        var errorDescription: String? {
 +            switch self {
 +            case .missingFixture: return "Missing isolated research fixture."
++            case .missingJournal: return "No research session journal to recover."
 +            case .invalidRollback: return "Research rollback is not prepared or failed verification."
 +            case .recoveryRequired: return "Research journal requires recovery before launch."
 +            case .notIdle: return "Research launch requires idle Wine and no pending preparation."
@@ -505,9 +515,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +    }
 +
 +    @MainActor
-+    private func gameBridgeResearchInputs() throws
-+        -> (ResearchFileRollback, URL, LocalEngineSelection.Key, LocalEngineSelection.Decision) {
-+        guard gameBridgeResearchIdle else { throw GameBridgeResearchFailure.notIdle }
++    private func gameBridgeResearchRoot() throws -> (ResearchFileRollback, URL) {
 +        let manager = FileManager.default
 +        guard let support = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
 +            throw GameBridgeResearchFailure.missingFixture
@@ -521,6 +529,15 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +              let rollback = try? ResearchFileRollback(root: root) else {
 +            throw GameBridgeResearchFailure.missingFixture
 +        }
++        return (rollback, root)
++    }
++
++    @MainActor
++    private func gameBridgeResearchInputs() throws
++        -> (ResearchFileRollback, URL, LocalEngineSelection.Key, LocalEngineSelection.Decision) {
++        guard gameBridgeResearchIdle else { throw GameBridgeResearchFailure.notIdle }
++        let (rollback, root) = try gameBridgeResearchRoot()
++        let manager = FileManager.default
 +        let journal = root.appendingPathComponent("session.json")
 +        if manager.fileExists(atPath: journal.path) ||
 +            (try? manager.attributesOfItem(atPath: journal.path)) != nil {
@@ -548,7 +565,73 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +    }
 +
 +    @MainActor
++    private var gameBridgeRecoveryStatus: String {
++        if wine_process_is_running() != 0 || wineserver_is_running() != 0 {
++            return "Recovery unavailable: no verified stop entry for running Wine."
++        }
++        if !gameBridgeResearchIdle { return "Recovery requires idle Wine and no pending launch." }
++        return gameBridgeRecoveryMessage
++    }
++
++    @MainActor
++    private func gameBridgeRecoveryInputs() throws -> (ResearchFileRollback, URL, LocalEngineSelection.Key) {
++        guard gameBridgeResearchIdle else { throw GameBridgeResearchFailure.notIdle }
++        let (rollback, root) = try gameBridgeResearchRoot()
++        let journal = root.appendingPathComponent("session.json")
++        guard let baseline = try LocalEngineLaunchCoordinator.recordedBaseline(at: journal) else {
++            throw GameBridgeResearchFailure.missingJournal
++        }
++        return (rollback, journal, baseline)
++    }
++
++    @MainActor
++    private func gameBridgeRefreshRecoveryReadiness() {
++        do {
++            _ = try gameBridgeRecoveryInputs()
++            gameBridgeRecoveryReady = true
++            gameBridgeRecoveryMessage = "Research journal found; explicit recovery required."
++        } catch LocalEngineLaunchCoordinator.Failure.invalidJournal {
++            gameBridgeRecoveryReady = false
++            gameBridgeRecoveryMessage = "Invalid or linked research journal; left untouched."
++        } catch {
++            gameBridgeRecoveryReady = false
++            gameBridgeRecoveryMessage = error.localizedDescription
++        }
++    }
++
++    @MainActor
++    private func gameBridgeRecoverResearch() {
++        guard !gameBridgeCoordinatorBusy else { return }
++        gameBridgeCoordinatorBusy = true
++        gameBridgeRecoveryReady = false
++        gameBridgeCoordinatorReady = false
++        Task { @MainActor in
++            defer { gameBridgeCoordinatorBusy = false }
++            do {
++                let (rollback, journal, baseline) = try gameBridgeRecoveryInputs()
++                let coordinator = gameBridgeResearchCoordinator(baseline: baseline, rollback: rollback, journal: journal)
++                // Rebuild from the recorded key, not performance evidence or an assumed baseline.
++                try await coordinator.recover()
++                guard try LocalEngineLaunchCoordinator.recordedBaseline(at: journal) == nil else {
++                    throw LocalEngineLaunchCoordinator.Failure.invalidJournal
++                }
++                gameBridgeCoordinator = nil
++                gameBridgeRecoveryMessage = "Research session recovered; session journal removed."
++            } catch LocalEngineLaunchCoordinator.Failure.invalidJournal {
++                gameBridgeRecoveryMessage = "Invalid or linked research journal; recovery not confirmed."
++            } catch LocalEngineLaunchCoordinator.Failure.notRestored {
++                gameBridgeRecoveryMessage = "Baseline mismatch or not idle; recovery failed."
++            } catch ResearchFileRollback.Failure.corruptBackup {
++                gameBridgeRecoveryMessage = "Corrupt rollback backup; session journal retained."
++            } catch {
++                gameBridgeRecoveryMessage = "Recovery not confirmed: " + error.localizedDescription
++            }
++        }
++    }
++
++    @MainActor
 +    private func gameBridgeRefreshResearchReadiness() {
++        gameBridgeRefreshRecoveryReadiness()
 +        do {
 +            _ = try gameBridgeResearchInputs()
 +            gameBridgeCoordinatorReady = true
@@ -565,7 +648,10 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +        gameBridgeCoordinatorBusy = true
 +        gameBridgeCoordinatorReady = false
 +        Task { @MainActor in
-+            defer { gameBridgeCoordinatorBusy = false }
++            defer {
++                gameBridgeCoordinatorBusy = false
++                gameBridgeRefreshRecoveryReadiness()
++            }
 +            do {
 +                let (rollback, journal, baseline, decision) = try gameBridgeResearchInputs()
 +                let coordinator = gameBridgeResearchCoordinator(baseline: baseline, rollback: rollback, journal: journal)
@@ -757,14 +843,14 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
      /// verticalSizeClass: iPad is .regular in BOTH orientations, so the size-class
      /// test kept the portrait tooling (badges, buttons, log) on screen after
      /// rotating. On iPad the keyboard is excluded from the measurement, otherwise
-@@ -2645,5 +3368,5 @@
+@@ -2645,5 +3454,5 @@
          }
          // ml2021: Big Picture's batch exists only once written; the preflight checks the file.
 -        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch() {
 +        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch(appID: entry.gameBridgeAppLaunchID) {
              library.error = "Big Picture needs Madeira Dock's Steam components (Settings › Steam) to start from."
              return
-@@ -2765,10 +3488,43 @@
+@@ -2765,10 +3574,43 @@
          MadeiraExtensionProbe.runIfRequested()   /* ml1310: env.MADEIRA_EXT_PROBE = 1 only */
  
          // Start a main thread heartbeat to diagnose hang

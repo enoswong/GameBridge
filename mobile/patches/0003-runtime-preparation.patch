@@ -823,7 +823,7 @@ diff --git a/app/Madeira/LocalEngineLaunchCoordinator.swift b/app/Madeira/LocalE
 new file mode 100644
 --- /dev/null
 +++ b/app/Madeira/LocalEngineLaunchCoordinator.swift
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,105 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +import Foundation
 +
@@ -838,7 +838,7 @@ new file mode 100644
 +
 +/// Durable recovery marker. The caller must supply a private app-owned directory.
 +public actor LocalEngineLaunchCoordinator {
-+    public enum Failure: Error { case recoveryRequired, notRestored, busy }
++    public enum Failure: Error { case recoveryRequired, notRestored, busy, invalidJournal }
 +    private let session: LocalEngineSession
 +    private let baseline: LocalEngineSelection.Key
 +    private let control: any LocalEngineProcessControl
@@ -851,6 +851,27 @@ new file mode 100644
 +        self.control = control
 +        self.journal = journal
 +        self.session = LocalEngineSession(baseline: baseline)
++    }
++
++    /// Read only a regular, bounded journal. A dangling symlink is not an absent journal.
++    public static func recordedBaseline(at journal: URL) throws -> LocalEngineSelection.Key? {
++        let attributes: [FileAttributeKey: Any]
++        do {
++            attributes = try FileManager.default.attributesOfItem(atPath: journal.path)
++        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
++            error.code == NSFileNoSuchFileError {
++            return nil
++        } catch {
++            throw Failure.invalidJournal
++        }
++        guard attributes[.type] as? FileAttributeType == .typeRegular,
++              let size = attributes[.size] as? NSNumber, size.intValue <= 16 * 1024,
++              let data = try? Data(contentsOf: journal), data.count <= 16 * 1024,
++              let key = try? JSONDecoder().decode(LocalEngineSelection.Key.self, from: data),
++              !key.engine.isEmpty, !key.revision.isEmpty, !key.profile.isEmpty else {
++            throw Failure.invalidJournal
++        }
++        return key
 +    }
 +
 +    public func launch(_ decision: LocalEngineSelection.Decision) async throws {
@@ -877,9 +898,9 @@ new file mode 100644
 +        guard !busy else { throw Failure.busy }
 +        busy = true
 +        defer { busy = false }
-+        guard active != nil || FileManager.default.fileExists(atPath: journal.path) else { return }
-+        if FileManager.default.fileExists(atPath: journal.path) {
-+            let recorded = try JSONDecoder().decode(LocalEngineSelection.Key.self, from: Data(contentsOf: journal))
++        let recorded = try Self.recordedBaseline(at: journal)
++        guard active != nil || recorded != nil else { return }
++        if let recorded {
 +            guard recorded == baseline else { throw Failure.notRestored }
 +        }
 +        try await control.stop()
@@ -891,7 +912,9 @@ new file mode 100644
 +            try await session.acknowledgeRollback(lease, restored: baseline, processStopped: true)
 +            active = nil
 +        }
-+        if FileManager.default.fileExists(atPath: journal.path) {
++        // Never remove a replaced or invalid recovery marker.
++        if let recorded {
++            guard try Self.recordedBaseline(at: journal) == recorded else { throw Failure.invalidJournal }
 +            try FileManager.default.removeItem(at: journal)
 +        }
 +    }
@@ -906,7 +929,6 @@ new file mode 100644
 +        try FileManager.default.removeItem(at: journal)
 +    }
 +}
-
 diff --git a/app/Madeira/LocalEngineSelection.swift b/app/Madeira/LocalEngineSelection.swift
 new file mode 100644
 --- /dev/null
