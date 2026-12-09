@@ -1152,17 +1152,38 @@ diff --git a/app/Madeira/ResearchFileRollback.swift b/app/Madeira/ResearchFileRo
 new file mode 100644
 --- /dev/null
 +++ b/app/Madeira/ResearchFileRollback.swift
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,203 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +import Foundation
 +import CryptoKit
++import Darwin
 +
-+/// Only for caller-owned, isolated research fixtures. Caller must exclude concurrent writers.
++/// Only for caller-owned, isolated research fixtures. All participating writers must honor the lock.
++/// The caller must still ensure the engine is stopped and exclude non-cooperating writers.
 +public struct ResearchFileRollback: Sendable {
 +    public enum Failure: Error {
-+        case unsafePath, invalidJournal, corruptBackup, baselineMismatch
++        case unsafePath, invalidJournal, corruptBackup, baselineMismatch, concurrentWriter, lockUnavailable
 +    }
 +
++    // A short registry mutex protects only the set, never the file operation.
++    private final class RootRegistry: @unchecked Sendable {
++        private let mutex = NSLock()
++        private var held: Set<String> = []
++
++        func acquire(_ path: String) -> Bool {
++            mutex.lock()
++            defer { mutex.unlock() }
++            return held.insert(path).inserted
++        }
++
++        func release(_ path: String) {
++            mutex.lock()
++            defer { mutex.unlock() }
++            held.remove(path)
++        }
++    }
++
++    private static let registry = RootRegistry()
 +    private static let names = ["xtajit64.dll", "xtajit.dll"]
 +    private let root: URL
 +    private var backup: URL { root.appendingPathComponent(".rollback") }
@@ -1198,7 +1219,40 @@ new file mode 100644
 +        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
 +    }
 +
++    // Internal for deterministic contention tests; production callers use the three operations.
++    // Never unlink this persistent lock file: waiters must contend on the same inode.
++    func withExclusiveLock<T>(_ operation: () throws -> T) throws -> T {
++        try validateRoot()
++        guard Self.registry.acquire(root.path) else { throw Failure.concurrentWriter }
++        defer { Self.registry.release(root.path) }
++
++        let lock = root.appendingPathComponent(".gamebridge-rollback.lock")
++        let existing = try kind(lock)
++        guard existing == nil || existing == .typeRegular else { throw Failure.unsafePath }
++        let fd = Darwin.open(lock.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, mode_t(0o600))
++        guard fd >= 0 else {
++            if errno == ELOOP { throw Failure.unsafePath }
++            throw Failure.lockUnavailable
++        }
++        defer { _ = Darwin.close(fd) }
++        var info = stat()
++        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
++              info.st_nlink == 1 else { throw Failure.unsafePath }
++        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
++            if errno == EWOULDBLOCK || errno == EAGAIN { throw Failure.concurrentWriter }
++            throw Failure.lockUnavailable
++        }
++        defer { _ = flock(fd, LOCK_UN) }
++        // Check again after locking; the fixture is not a general-purpose sandbox.
++        try validateRoot()
++        return try operation()
++    }
++
 +    public func prepare() throws -> [String: String] {
++        try withExclusiveLock { try prepareLocked() }
++    }
++
++    private func prepareLocked() throws -> [String: String] {
 +        try validateRoot()
 +        var record: [String: String] = [:]
 +        var files: [String: Data] = [:]
@@ -1238,17 +1292,25 @@ new file mode 100644
 +
 +    @discardableResult
 +    public func restore() throws -> [String: String] {
++        try withExclusiveLock { try restoreLocked() }
++    }
++
++    private func restoreLocked() throws -> [String: String] {
 +        let checked = try checkedBackup()
 +        // Validate every backup and destination before writing either file.
 +        for name in Self.names {
 +            guard let data = checked.files[name] else { throw Failure.invalidJournal }
 +            try data.write(to: root.appendingPathComponent(name), options: .atomic)
 +        }
-+        guard try verify() else { throw Failure.baselineMismatch }
++        guard try verifyLocked() else { throw Failure.baselineMismatch }
 +        return checked.record
 +    }
 +
 +    public func verify() throws -> Bool {
++        try withExclusiveLock { try verifyLocked() }
++    }
++
++    private func verifyLocked() throws -> Bool {
 +        let checked = try checkedBackup()
 +        for name in Self.names {
 +            let target = root.appendingPathComponent(name)
@@ -1294,7 +1356,6 @@ new file mode 100644
 +        return try rollback.verify()
 +    }
 +}
-
 diff --git a/app/Madeira/GameBridgeContentRuntime.swift b/app/Madeira/GameBridgeContentRuntime.swift
 new file mode 100644
 --- /dev/null

@@ -93,6 +93,123 @@ final class ResearchFileRollbackTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: journal.path))
     }
 
+    private func snapshot(_ root: URL) throws -> [String: String] {
+        var result: [String: String] = [:]
+        for path in names + names.map({ ".rollback/" + $0 }) + [".rollback/journal.json"] {
+            let data = try Data(contentsOf: root.appendingPathComponent(path))
+            result[path] = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+        return result
+    }
+
+    private func assertContention(_ rollback: ResearchFileRollback) {
+        XCTAssertThrowsError(try rollback.restore()) { error in
+            guard case ResearchFileRollback.Failure.concurrentWriter = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        XCTAssertThrowsError(try rollback.prepare()) { error in
+            guard case ResearchFileRollback.Failure.concurrentWriter = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        XCTAssertThrowsError(try rollback.verify()) { error in
+            guard case ResearchFileRollback.Failure.concurrentWriter = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+    }
+
+    func testSameProcessContentionAndRelease() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let expected = try seed(root)
+        let first = try ResearchFileRollback(root: root)
+        let second = try ResearchFileRollback(root: root.appendingPathComponent("."))
+        try Data("changed".utf8).write(to: root.appendingPathComponent(names[0]))
+        let before = try snapshot(root)
+        try first.withExclusiveLock {
+            assertContention(second)
+            XCTAssertEqual(try snapshot(root), before)
+        }
+        XCTAssertEqual(try second.restore(), expected)
+        XCTAssertTrue(try second.verify())
+    }
+
+    func testLockReleasedAfterThrow() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let expected = try seed(root)
+        let first = try ResearchFileRollback(root: root)
+        XCTAssertThrowsError(try first.withExclusiveLock {
+            throw ResearchFileRollback.Failure.corruptBackup
+        })
+        XCTAssertEqual(try ResearchFileRollback(root: root).restore(), expected)
+    }
+
+    #if os(macOS)
+    func testCrossProcessContentionAndRelease() throws {
+        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/python3") else {
+            throw XCTSkip("Cross-process flock helper /usr/bin/python3 unavailable")
+        }
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let expected = try seed(root)
+        try Data("changed".utf8).write(to: root.appendingPathComponent(names[0]))
+        let before = try snapshot(root)
+        let lock = root.appendingPathComponent(".gamebridge-rollback.lock")
+        let ready = root.appendingPathComponent("child-ready")
+        let child = Process()
+        let input = Pipe()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        child.arguments = ["-c", """
+            import fcntl, pathlib, sys
+            with open(sys.argv[1], 'r+b') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                pathlib.Path(sys.argv[2]).touch()
+                sys.stdin.read(1)
+            """, lock.path, ready.path]
+        child.standardInput = input
+        try child.run()
+        defer {
+            try? input.fileHandleForWriting.close()
+            child.waitUntilExit()
+        }
+        let deadline = Date().addingTimeInterval(10)
+        while !FileManager.default.fileExists(atPath: ready.path), child.isRunning, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        guard FileManager.default.fileExists(atPath: ready.path) else {
+            XCTFail("Child did not acquire flock")
+            return
+        }
+        let rollback = try ResearchFileRollback(root: root)
+        assertContention(rollback)
+        XCTAssertEqual(try snapshot(root), before)
+        try input.fileHandleForWriting.close()
+        child.waitUntilExit()
+        XCTAssertEqual(child.terminationStatus, 0)
+        XCTAssertEqual(try rollback.restore(), expected)
+        XCTAssertTrue(try rollback.verify())
+    }
+    #endif
+
+    func testLinkedLockRejectedWithoutChangingFiles() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try seed(root)
+        let before = try snapshot(root)
+        let lock = root.appendingPathComponent(".gamebridge-rollback.lock")
+        try FileManager.default.removeItem(at: lock)
+        try FileManager.default.createSymbolicLink(at: lock, withDestinationURL: root.appendingPathComponent(names[0]))
+        XCTAssertThrowsError(try ResearchFileRollback(root: root).restore()) { error in
+            guard case ResearchFileRollback.Failure.unsafePath = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        XCTAssertEqual(try snapshot(root), before)
+    }
+
     func testMissingAndLinkedMarkerRejected() throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
