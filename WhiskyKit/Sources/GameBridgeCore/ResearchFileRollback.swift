@@ -74,7 +74,8 @@ public struct ResearchFileRollback: Sendable {
         let lock = root.appendingPathComponent(".gamebridge-rollback.lock")
         let existing = try kind(lock)
         guard existing == nil || existing == .typeRegular else { throw Failure.unsafePath }
-        let fileDescriptor = Darwin.open(lock.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, mode_t(0o600))
+        let fileDescriptor = Darwin.open(lock.path,
+                                         O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, mode_t(0o600))
         guard fileDescriptor >= 0 else {
             if errno == ELOOP { throw Failure.unsafePath }
             throw Failure.lockUnavailable
