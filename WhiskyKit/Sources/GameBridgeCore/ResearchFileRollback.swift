@@ -39,6 +39,11 @@ public struct ResearchFileRollback: Sendable {
         try validateRoot()
     }
 
+    func ownsSessionJournal(_ url: URL) -> Bool {
+        url.lastPathComponent == "session.json" &&
+            url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL == root
+    }
+
     private func kind(_ url: URL) throws -> FileAttributeType? {
         do {
             return try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
@@ -64,7 +69,7 @@ public struct ResearchFileRollback: Sendable {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    // Internal for deterministic contention tests; production callers use the three operations.
+    // Synchronous critical section shared by rollback and session transactions.
     // Never unlink this persistent lock file: waiters must contend on the same inode.
     func withExclusiveLock<T>(_ operation: () throws -> T) throws -> T {
         try validateRoot()
@@ -141,7 +146,7 @@ public struct ResearchFileRollback: Sendable {
         try withExclusiveLock { try restoreLocked() }
     }
 
-    private func restoreLocked() throws -> [String: String] {
+    fileprivate func restoreLocked() throws -> [String: String] {
         let checked = try checkedBackup()
         // Validate every backup and destination before writing either file.
         for name in Self.names {
@@ -156,7 +161,7 @@ public struct ResearchFileRollback: Sendable {
         try withExclusiveLock { try verifyLocked() }
     }
 
-    private func verifyLocked() throws -> Bool {
+    fileprivate func verifyLocked() throws -> Bool {
         let checked = try checkedBackup()
         for name in Self.names {
             let target = root.appendingPathComponent(name)
@@ -169,6 +174,11 @@ public struct ResearchFileRollback: Sendable {
 
 /// Adds real file recovery to an explicitly supplied process controller.
 /// No Madeira implementation is supplied here; process lifecycle remains the caller's responsibility.
+// The real runtime must support synchronous observation on the UI actor inside the file lock.
+@MainActor protocol ResearchIdleObservation: Sendable {
+    func researchIsStopped() throws -> Bool
+}
+
 public struct ResearchRollbackProcessControl: LocalEngineProcessControl {
     private let baseline: LocalEngineSelection.Key
     private let rollback: ResearchFileRollback
@@ -179,6 +189,34 @@ public struct ResearchRollbackProcessControl: LocalEngineProcessControl {
         self.baseline = baseline
         self.rollback = rollback
         self.lifecycle = lifecycle
+    }
+
+    @MainActor
+    func withSessionTransaction<T: Sendable>(
+        journal: URL, key: LocalEngineSelection.Key, requireIdle: Bool,
+        operation: @MainActor @Sendable (ResearchFileRollback) throws -> T
+    ) throws -> T {
+        guard key == baseline, rollback.ownsSessionJournal(journal) else {
+            throw ResearchFileRollback.Failure.unsafePath
+        }
+        return try rollback.withExclusiveLock {
+            if requireIdle {
+                guard let observer = lifecycle as? any ResearchIdleObservation,
+                      try observer.researchIsStopped() else {
+                    throw LocalEngineLaunchCoordinator.Failure.notRestored
+                }
+            }
+            return try operation(rollback)
+        }
+    }
+
+    // These helpers are only used inside withSessionTransaction; no nested flock.
+    static func verifyTransaction(_ rollback: ResearchFileRollback) throws -> Bool {
+        try rollback.verifyLocked()
+    }
+
+    static func restoreTransaction(_ rollback: ResearchFileRollback) throws {
+        _ = try rollback.restoreLocked()
     }
 
     public func startBaseline(_ key: LocalEngineSelection.Key) async throws {

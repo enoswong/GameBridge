@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 @testable import GameBridgeCore
 
-private actor FixtureControl: LocalEngineProcessControl {
+@MainActor private final class FixtureControl: LocalEngineProcessControl, ResearchIdleObservation {
     var stopped = true
     var restored = true
     var failStart = false
@@ -16,19 +16,27 @@ private actor FixtureControl: LocalEngineProcessControl {
     }
     func stop() async throws { stopped = true }
     func isStopped() async throws -> Bool { stopped }
+    func researchIsStopped() throws -> Bool { stopped }
     func restoreBaseline(_ key: LocalEngineSelection.Key) async throws { restored = true }
     func verifyBaseline(_ key: LocalEngineSelection.Key) async throws -> Bool { restored }
 }
 
 final class LocalEngineLaunchCoordinatorTests: XCTestCase {
-    func testInterruptedLaunchRequiresRecoveryAfterRestart() async throws {
+    @MainActor func testInterruptedLaunchRequiresRecoveryAfterRestart() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         let journal = root.appendingPathComponent("session.json")
         let key = LocalEngineSelection.Key(engine: "test", revision: "1", profile: "stable")
-        let control = FixtureControl()
-        await control.injectFailure()
+        let lifecycle = FixtureControl()
+        lifecycle.injectFailure()
+        try Data().write(to: root.appendingPathComponent(".gamebridge-research-fixture"))
+        for name in ["xtajit64.dll", "xtajit.dll"] {
+            try Data(name.utf8).write(to: root.appendingPathComponent(name))
+        }
+        let rollback = try ResearchFileRollback(root: root)
+        _ = try rollback.prepare()
+        let control = ResearchRollbackProcessControl(baseline: key, rollback: rollback, lifecycle: lifecycle)
         let first = LocalEngineLaunchCoordinator(baseline: key, control: control, journal: journal)
         let decision = LocalEngineSelection.Decision(selected: key, reason: .verifiedBaseline)
         do {
@@ -44,7 +52,7 @@ final class LocalEngineLaunchCoordinatorTests: XCTestCase {
         try await restarted.recover()
         XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
         let stopped = try await control.isStopped()
-        let restored = try await control.verifyBaseline(key)
+        let restored = try rollback.verify()
         XCTAssertTrue(stopped)
         XCTAssertTrue(restored)
     }

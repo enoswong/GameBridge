@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import Foundation
+import Darwin
 
 /// Adapter contract for an existing, authorized launcher. No engine installation or promotion.
 public protocol LocalEngineProcessControl: Sendable {
@@ -23,7 +24,7 @@ public actor LocalEngineLaunchCoordinator {
     private var busy = false
     private var launchedJournalIdentity: JournalIdentity?
 
-    private struct JournalIdentity: Equatable {
+    private struct JournalIdentity: Equatable, Sendable {
         let device: UInt64
         let inode: UInt64
         let created: Date
@@ -31,8 +32,8 @@ public actor LocalEngineLaunchCoordinator {
         let bytes: Data
     }
 
-    private func journalIdentity() throws -> JournalIdentity {
-        guard try Self.recordedBaseline(at: journal) == baseline,
+    private static func journalIdentity(at journal: URL, baseline: LocalEngineSelection.Key) throws -> JournalIdentity {
+        guard try recordedBaselineLocked(at: journal) == baseline,
               let attributes = try? FileManager.default.attributesOfItem(atPath: journal.path),
               attributes[.type] as? FileAttributeType == .typeRegular,
               let device = attributes[.systemNumber] as? NSNumber,
@@ -56,15 +57,19 @@ public actor LocalEngineLaunchCoordinator {
 
     /// Read only a regular, bounded journal. A dangling symlink is not an absent journal.
     public static func recordedBaseline(at journal: URL) throws -> LocalEngineSelection.Key? {
-        let attributes: [FileAttributeKey: Any]
-        do {
-            attributes = try FileManager.default.attributesOfItem(atPath: journal.path)
-        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
-            error.code == NSFileNoSuchFileError {
-            return nil
-        } catch {
+        let rollback = try ResearchFileRollback(root: journal.deletingLastPathComponent())
+        guard rollback.ownsSessionJournal(journal) else { throw Failure.invalidJournal }
+        return try rollback.withExclusiveLock { try recordedBaselineLocked(at: journal) }
+    }
+
+    private static func recordedBaselineLocked(at journal: URL) throws -> LocalEngineSelection.Key? {
+        var info = stat()
+        guard lstat(journal.path, &info) == 0 else {
+            if errno == ENOENT { return nil }
             throw Failure.invalidJournal
         }
+        guard (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1 else { throw Failure.invalidJournal }
+        let attributes = try FileManager.default.attributesOfItem(atPath: journal.path)
         guard attributes[.type] as? FileAttributeType == .typeRegular,
               let size = attributes[.size] as? NSNumber, size.intValue <= 16 * 1024,
               let data = try? Data(contentsOf: journal), data.count <= 16 * 1024,
@@ -75,19 +80,35 @@ public actor LocalEngineLaunchCoordinator {
         return key
     }
 
+    private func researchControl() throws -> ResearchRollbackProcessControl {
+        guard let research = control as? ResearchRollbackProcessControl else {
+            throw ResearchFileRollback.Failure.unsafePath
+        }
+        return research
+    }
+
     public func launch(_ decision: LocalEngineSelection.Decision) async throws {
         guard !busy, active == nil else { throw Failure.busy }
         busy = true
         defer { busy = false }
-        guard !FileManager.default.fileExists(atPath: journal.path) else { throw Failure.recoveryRequired }
+        let research = try researchControl()
+        let marker = journal
+        let key = baseline
+        try await research.withSessionTransaction(journal: marker, key: key, requireIdle: false) { _ in
+            guard try Self.recordedBaselineLocked(at: marker) == nil else { throw Failure.recoveryRequired }
+        }
         let lease = try await session.reserve(decision: decision)
         active = lease
         do {
-            guard try await control.isStopped(), try await control.verifyBaseline(baseline) else {
-                throw Failure.notRestored
+            launchedJournalIdentity = try await research.withSessionTransaction(
+                journal: marker, key: key, requireIdle: true
+            ) { rollback in
+                guard try Self.recordedBaselineLocked(at: marker) == nil else { throw Failure.recoveryRequired }
+                guard try ResearchRollbackProcessControl.verifyTransaction(rollback) else { throw Failure.notRestored }
+                // Without overwriting protects against a newly created entry, even outside the cooperative protocol.
+                try JSONEncoder().encode(key).write(to: marker, options: .withoutOverwriting)
+                return try Self.journalIdentity(at: marker, baseline: key)
             }
-            try JSONEncoder().encode(baseline).write(to: journal, options: .atomic)
-            launchedJournalIdentity = try journalIdentity()
             try await control.startBaseline(baseline)
             try await session.didStart(lease)
         } catch {
@@ -100,25 +121,41 @@ public actor LocalEngineLaunchCoordinator {
         guard !busy else { throw Failure.busy }
         busy = true
         defer { busy = false }
-        let recorded = try Self.recordedBaseline(at: journal)
-        guard active != nil || recorded != nil else { return }
-        if let recorded {
-            guard recorded == baseline else { throw Failure.notRestored }
+        let research = try researchControl()
+        let marker = journal
+        let key = baseline
+        let expected = try await research.withSessionTransaction(
+            journal: marker, key: key, requireIdle: false
+        ) { _ -> JournalIdentity? in
+            guard let recorded = try Self.recordedBaselineLocked(at: marker) else { return nil }
+            guard recorded == key else { throw Failure.notRestored }
+            return try Self.journalIdentity(at: marker, baseline: key)
         }
+        guard active != nil || expected != nil else { return }
         try await control.stop()
-        guard try await control.isStopped() else { throw Failure.notRestored }
-        try await control.restoreBaseline(baseline)
-        guard try await control.verifyBaseline(baseline) else { throw Failure.notRestored }
+        try await research.withSessionTransaction(journal: marker, key: key, requireIdle: true) { rollback in
+            if let expected {
+                guard try Self.journalIdentity(at: marker, baseline: key) == expected else {
+                    throw Failure.invalidJournal
+                }
+            } else {
+                guard try Self.recordedBaselineLocked(at: marker) == nil else { throw Failure.invalidJournal }
+            }
+            try ResearchRollbackProcessControl.restoreTransaction(rollback)
+            guard try ResearchRollbackProcessControl.verifyTransaction(rollback) else { throw Failure.notRestored }
+            if let expected {
+                guard try Self.journalIdentity(at: marker, baseline: key) == expected else {
+                    throw Failure.invalidJournal
+                }
+                try FileManager.default.removeItem(at: marker)
+            }
+        }
         if let lease = active {
             if case .running = await session.state { try await session.didFail(lease) }
             try await session.acknowledgeRollback(lease, restored: baseline, processStopped: true)
             active = nil
         }
-        // Never remove a replaced or invalid recovery marker.
-        if let recorded {
-            guard try Self.recordedBaseline(at: journal) == recorded else { throw Failure.invalidJournal }
-            try FileManager.default.removeItem(at: journal)
-        }
+        launchedJournalIdentity = nil
     }
 
     public func finish() async throws {
@@ -129,12 +166,16 @@ public actor LocalEngineLaunchCoordinator {
         guard case .running(let current) = await session.state, current == lease else {
             throw Failure.sessionNotRunning
         }
-        guard try await control.isStopped() else { throw Failure.notRestored }
-        guard let expected = launchedJournalIdentity, try journalIdentity() == expected else {
-            throw Failure.invalidJournal
+        guard let expected = launchedJournalIdentity else { throw Failure.invalidJournal }
+        let research = try researchControl()
+        let marker = journal
+        let key = baseline
+        try await research.withSessionTransaction(journal: marker, key: key, requireIdle: true) { _ in
+            guard try Self.journalIdentity(at: marker, baseline: key) == expected else {
+                throw Failure.invalidJournal
+            }
+            try FileManager.default.removeItem(at: marker)
         }
-        // No suspension between the final journal check and removal. No file rollback on normal exit.
-        try FileManager.default.removeItem(at: journal)
         try await session.didExit(lease, processStopped: true)
         active = nil
         launchedJournalIdentity = nil

@@ -4,13 +4,14 @@ import CryptoKit
 import XCTest
 @testable import GameBridgeCore
 
-private actor FinishFixtureLifecycle: LocalEngineProcessControl {
+@MainActor private final class FinishFixtureLifecycle: LocalEngineProcessControl, ResearchIdleObservation {
     private var running = false
 
     func startBaseline(_ key: LocalEngineSelection.Key) async throws { running = true }
     func observeNaturalExit() { running = false }
     func stop() async throws { throw CocoaError(.featureUnsupported) }
     func isStopped() async throws -> Bool { !running }
+    func researchIsStopped() throws -> Bool { !running }
     func restoreBaseline(_ key: LocalEngineSelection.Key) async throws {
         throw CocoaError(.featureUnsupported)
     }
@@ -37,7 +38,7 @@ final class ResearchSessionFinishTests: XCTestCase {
         return try ResearchFileRollback(root: root).prepare()
     }
 
-    func testFinishRetainedSessionDoesNotRestoreFiles() async throws {
+    @MainActor func testFinishRetainedSessionDoesNotRestoreFiles() async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try seed(root)
@@ -54,13 +55,13 @@ final class ResearchSessionFinishTests: XCTestCase {
             XCTFail("Running session finished")
         } catch LocalEngineLaunchCoordinator.Failure.notRestored {}
         XCTAssertTrue(FileManager.default.fileExists(atPath: journal.path))
-        await lifecycle.observeNaturalExit()
+        lifecycle.observeNaturalExit()
         try await coordinator.finish()
         XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
         XCTAssertEqual(try snapshot(root), before)
     }
 
-    func testFinishWithoutLeasePreservesJournal() async throws {
+    @MainActor func testFinishWithoutLeasePreservesJournal() async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try seed(root)
@@ -79,7 +80,7 @@ final class ResearchSessionFinishTests: XCTestCase {
         XCTAssertEqual(try snapshot(root), before)
     }
 
-    func testFinishRejectsReplacedJournal() async throws {
+    @MainActor func testFinishRejectsReplacedJournal() async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try seed(root)
@@ -89,7 +90,7 @@ final class ResearchSessionFinishTests: XCTestCase {
             baseline: key, rollback: try ResearchFileRollback(root: root), lifecycle: lifecycle)
         let coordinator = LocalEngineLaunchCoordinator(baseline: key, control: control, journal: journal)
         try await coordinator.launch(.init(selected: key, reason: .verifiedBaseline))
-        await lifecycle.observeNaturalExit()
+        lifecycle.observeNaturalExit()
         let before = try snapshot(root)
         let original = try Data(contentsOf: journal)
         let target = root.appendingPathComponent("other-session.json")

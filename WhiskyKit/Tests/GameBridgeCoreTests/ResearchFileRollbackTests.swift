@@ -5,7 +5,7 @@ import XCTest
 @testable import GameBridgeCore
 
 /// Only process state is simulated; all backup and recovery operations use real files.
-private actor ResearchFixtureLifecycle: LocalEngineProcessControl {
+@MainActor private final class ResearchFixtureLifecycle: LocalEngineProcessControl, ResearchIdleObservation {
     private(set) var startRequests = 0
 
     func startBaseline(_ key: LocalEngineSelection.Key) async throws {
@@ -14,6 +14,7 @@ private actor ResearchFixtureLifecycle: LocalEngineProcessControl {
     }
     func stop() async throws {}
     func isStopped() async throws -> Bool { true }
+    func researchIsStopped() throws -> Bool { true }
     func restoreBaseline(_ key: LocalEngineSelection.Key) async throws {
         throw CocoaError(.featureUnsupported)
     }
@@ -40,7 +41,7 @@ final class ResearchFileRollbackTests: XCTestCase {
         return try ResearchFileRollback(root: root).prepare()
     }
 
-    func testCoordinatorRejectsUnverifiedRollbackAndExistingJournal() async throws {
+    @MainActor func testCoordinatorRejectsUnverifiedRollbackAndExistingJournal() async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try seed(root)
@@ -63,11 +64,11 @@ final class ResearchFileRollbackTests: XCTestCase {
             try await second.launch(decision)
             XCTFail("Existing journal accepted")
         } catch LocalEngineLaunchCoordinator.Failure.recoveryRequired {}
-        let starts = await lifecycle.startRequests
+        let starts = lifecycle.startRequests
         XCTAssertEqual(starts, 0)
     }
 
-    func testCoordinatorRestartRestoresRecordedHashes() async throws {
+    @MainActor func testCoordinatorRestartRestoresRecordedHashes() async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let expected = try seed(root)
@@ -99,7 +100,7 @@ final class ResearchFileRollbackTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
     }
 
-    func testCorruptBackupRejectsRecoveryWithoutChangingTargets() async throws {
+    @MainActor func testCorruptBackupRejectsRecoveryWithoutChangingTargets() async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try seed(root)
@@ -123,7 +124,7 @@ final class ResearchFileRollbackTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: journal.path))
     }
 
-    func testInvalidSessionJournalPreservedWithoutRestoringFiles() async throws {
+    @MainActor func testInvalidSessionJournalPreservedWithoutRestoringFiles() async throws {
         let root = try fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try seed(root)

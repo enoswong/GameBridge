@@ -35,13 +35,13 @@ public struct UnavailableMadeiraRuntime: MadeiraRuntimeBridge {
 
 /// A bounded observation adapter, not a Steam readiness or gameplay assertion.
 /// Compose with ResearchRollbackProcessControl for actual file recovery.
-public actor MadeiraProcessControl: LocalEngineProcessControl {
+public actor MadeiraProcessControl: LocalEngineProcessControl, ResearchIdleObservation {
     public enum Failure: Error {
         case runtimeUnavailable, wrongBaseline, busy, notIdle, startNotObserved, stopNotObserved, rollbackUnavailable
     }
 
     private let baseline: LocalEngineSelection.Key
-    private let runtime: any MadeiraRuntimeBridge
+    private nonisolated let runtime: any MadeiraRuntimeBridge
     private let timeout: Duration
     private let interval: Duration
     private var busy = false
@@ -87,6 +87,11 @@ public actor MadeiraProcessControl: LocalEngineProcessControl {
             }
             try await clock.sleep(until: min(deadline, clock.now.advanced(by: interval)))
         }
+    }
+
+    @MainActor
+    func researchIsStopped() throws -> Bool {
+        try runtime.observe().idle
     }
 
     public func isStopped() async throws -> Bool {
