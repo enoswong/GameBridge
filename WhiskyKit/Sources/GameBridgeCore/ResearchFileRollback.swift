@@ -74,20 +74,20 @@ public struct ResearchFileRollback: Sendable {
         let lock = root.appendingPathComponent(".gamebridge-rollback.lock")
         let existing = try kind(lock)
         guard existing == nil || existing == .typeRegular else { throw Failure.unsafePath }
-        let fd = Darwin.open(lock.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, mode_t(0o600))
-        guard fd >= 0 else {
+        let fileDescriptor = Darwin.open(lock.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, mode_t(0o600))
+        guard fileDescriptor >= 0 else {
             if errno == ELOOP { throw Failure.unsafePath }
             throw Failure.lockUnavailable
         }
-        defer { _ = Darwin.close(fd) }
+        defer { _ = Darwin.close(fileDescriptor) }
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+        guard fstat(fileDescriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
               info.st_nlink == 1 else { throw Failure.unsafePath }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+        guard flock(fileDescriptor, LOCK_EX | LOCK_NB) == 0 else {
             if errno == EWOULDBLOCK || errno == EAGAIN { throw Failure.concurrentWriter }
             throw Failure.lockUnavailable
         }
-        defer { _ = flock(fd, LOCK_UN) }
+        defer { _ = flock(fileDescriptor, LOCK_UN) }
         // Check again after locking; the fixture is not a general-purpose sandbox.
         try validateRoot()
         return try operation()
