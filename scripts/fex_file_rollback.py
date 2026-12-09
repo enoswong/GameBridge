@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Rollback ordinary files in an isolated research workspace, never installed or signed apps."""
+import argparse
 import hashlib
 import json
 import os
@@ -35,7 +36,8 @@ class Rollback:
     """Caller owns an isolated directory and must ensure no running engine or concurrent writer."""
     def __init__(self, root):
         self.root = Path(root).resolve(strict=True)
-        if not (self.root / ".gamebridge-research-fixture").is_file():
+        marker = self.root / ".gamebridge-research-fixture"
+        if marker.is_symlink() or not marker.is_file():
             raise ValueError("isolated research fixture required")
         self.backup = self.root / ".rollback"
 
@@ -74,3 +76,31 @@ class Rollback:
             raise ValueError("restore mismatch")
         # Retain journal and backups for audit; repeated restore is safe.
         return record
+
+
+def main():
+    """Host-only bridge for an isolated research coordinator; never run inside iOS."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=("prepare", "restore", "verify"))
+    parser.add_argument("root", type=Path)
+    args = parser.parse_args()
+    rollback = Rollback(args.root)
+    if args.operation == "verify":
+        journal = rollback.backup / "journal.json"
+        if rollback.backup.is_symlink() or journal.is_symlink():
+            raise ValueError("linked journal")
+        record = json.loads(journal.read_text())
+        if set(record) != set(FILES):
+            raise ValueError("invalid journal")
+        for name in FILES:
+            if digest(rollback.backup / name) != record[name]:
+                raise ValueError("corrupt backup")
+            if digest(rollback.root / name) != record[name]:
+                raise ValueError("baseline mismatch")
+    else:
+        record = getattr(rollback, args.operation)()
+    print(json.dumps(record, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
