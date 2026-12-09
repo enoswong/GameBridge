@@ -1307,7 +1307,7 @@ diff --git a/app/Madeira/ResearchFileRollback.swift b/app/Madeira/ResearchFileRo
 new file mode 100644
 --- /dev/null
 +++ b/app/Madeira/ResearchFileRollback.swift
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,299 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +import Foundation
 +import CryptoKit
@@ -1423,6 +1423,11 @@ new file mode 100644
 +            throw Failure.unsafePath
 +        }
 +        defer { _ = closedir(stream) }
++        let removed = try scanSessionTemporaries(directory: directory, stream: stream)
++        if removed > 0, fsync(directory) != 0 { throw Failure.unsafePath }
++    }
++
++    private func scanSessionTemporaries(directory: Int32, stream: OpaquePointer) throws -> Int {
 +        var removed = 0
 +        for _ in 0..<4096 {
 +            errno = 0
@@ -1442,7 +1447,7 @@ new file mode 100644
 +            removed += 1
 +            if removed == 128 { break }
 +        }
-+        if removed > 0, fsync(directory) != 0 { throw Failure.unsafePath }
++        return removed
 +    }
 +
 +    private static func isUnlinkedTemporary(directory: Int32, name: String) -> Bool {

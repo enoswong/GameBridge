@@ -113,6 +113,11 @@ public struct ResearchFileRollback: Sendable {
             throw Failure.unsafePath
         }
         defer { _ = closedir(stream) }
+        let removed = try scanSessionTemporaries(directory: directory, stream: stream)
+        if removed > 0, fsync(directory) != 0 { throw Failure.unsafePath }
+    }
+
+    private func scanSessionTemporaries(directory: Int32, stream: OpaquePointer) throws -> Int {
         var removed = 0
         for _ in 0..<4096 {
             errno = 0
@@ -132,7 +137,7 @@ public struct ResearchFileRollback: Sendable {
             removed += 1
             if removed == 128 { break }
         }
-        if removed > 0, fsync(directory) != 0 { throw Failure.unsafePath }
+        return removed
     }
 
     private static func isUnlinkedTemporary(directory: Int32, name: String) -> Bool {

@@ -83,7 +83,7 @@ final class ResearchLaunchCancellationTests: XCTestCase {
         return true
     }
 
-    private func assertCancelledSession(
+    @MainActor private func assertCancelledSession(
         _ coordinator: LocalEngineLaunchCoordinator, decision: LocalEngineSelection.Decision
     ) async throws {
         do {
