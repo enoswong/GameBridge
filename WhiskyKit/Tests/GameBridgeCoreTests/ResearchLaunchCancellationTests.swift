@@ -44,14 +44,7 @@ final class ResearchLaunchCancellationTests: XCTestCase {
         let launchTask = Task { try await coordinator.launch(decision) }
         defer { launchTask.cancel() }
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(5))
-        while !runtime.observedPending, clock.now < deadline {
-            try await clock.sleep(for: .milliseconds(10))
-        }
-        guard runtime.observedPending else {
-            XCTFail("Launch did not enter the pending observation loop")
-            return
-        }
+        guard try await waitForPendingObservation(runtime, clock: clock) else { return }
         let original = try Data(contentsOf: journal)
         let changed = Data("changed during research".utf8)
         let target = root.appendingPathComponent(names[0])
@@ -67,6 +60,32 @@ final class ResearchLaunchCancellationTests: XCTestCase {
         XCTAssertLessThan(cancelledAt.duration(to: clock.now), .seconds(5))
         XCTAssertEqual(try Data(contentsOf: journal), original)
         XCTAssertEqual(try Data(contentsOf: target), changed)
+        try await assertCancelledSession(coordinator, decision: decision)
+        let restarted = LocalEngineLaunchCoordinator(baseline: key, control: control, journal: journal)
+        try await restarted.recover()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
+        XCTAssertTrue(try rollback.verify())
+        XCTAssertEqual(try Data(contentsOf: target), Data(names[0].utf8))
+        XCTAssertEqual(runtime.stopRequests, 1)
+    }
+
+    @MainActor private func waitForPendingObservation(
+        _ runtime: CancelledPreparationRuntime, clock: ContinuousClock
+    ) async throws -> Bool {
+        let deadline = clock.now.advanced(by: .seconds(5))
+        while !runtime.observedPending, clock.now < deadline {
+            try await clock.sleep(for: .milliseconds(10))
+        }
+        guard runtime.observedPending else {
+            XCTFail("Launch did not enter the pending observation loop")
+            return false
+        }
+        return true
+    }
+
+    private func assertCancelledSession(
+        _ coordinator: LocalEngineLaunchCoordinator, decision: LocalEngineSelection.Decision
+    ) async throws {
         do {
             try await coordinator.finish()
             XCTFail("Cancelled session was running")
@@ -75,11 +94,5 @@ final class ResearchLaunchCancellationTests: XCTestCase {
             try await coordinator.launch(decision)
             XCTFail("Cancelled lease was released before recovery")
         } catch LocalEngineLaunchCoordinator.Failure.busy {}
-        let restarted = LocalEngineLaunchCoordinator(baseline: key, control: control, journal: journal)
-        try await restarted.recover()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
-        XCTAssertTrue(try rollback.verify())
-        XCTAssertEqual(try Data(contentsOf: target), Data(names[0].utf8))
-        XCTAssertEqual(runtime.stopRequests, 1)
     }
 }
