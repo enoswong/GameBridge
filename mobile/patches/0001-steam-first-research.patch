@@ -28,7 +28,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
              .navigationBarTitleDisplayMode(.inline)
              .toolbarBackground(.regularMaterial, for: .navigationBar)
              // The library keeps a material bar only before iOS 26. From iOS 26 the
-@@ -1399,12 +1409,871 @@
+@@ -1399,12 +1409,896 @@
              }
              // A Home Screen shortcut (madeira://play?exe=...) starts its library entry,
              // now or, from a cold start, once the library is up.
@@ -52,6 +52,10 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +    @State private var gameBridgeConfigStatus = ""
 +    @State private var gameBridgePreparing = false
 +    @State private var gameBridgePreparationTask: Task<Void, Never>?
++    @State private var gameBridgePreparationOwner: UUID?
++    @State private var gameBridgeCancelledPreparationOwner: UUID?
++    @State private var gameBridgeResearchLaunchTask: Task<Void, Never>?
++    @State private var gameBridgeResearchLaunchID: UUID?
 +    @State private var gameBridgeCancellationInFlight = false
 +    @State private var gameBridgeCancellationMessage = ""
 +    @State private var gameBridgeCoordinatorBusy = false
@@ -442,6 +446,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                gameBridgeCancellationMessage = "Unable to cancel: preparation is no longer owned or Wine is active."
 +                return
 +            }
++            let owner = gameBridgePreparationOwner
 +            let runtime = gameBridgeRuntimeBridge()
 +            do {
 +                try await runtime.requestStop()
@@ -449,6 +454,13 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                    throw GameBridgeContentRuntime.Failure.cancellationNotObserved
 +                }
 +                gameBridgeCancellationMessage = "Steam preparation cancelled."
++                // Only propagate a confirmed pre-handoff cancellation of this exact research launch.
++                if let owner, gameBridgeCancelledPreparationOwner == owner,
++                   gameBridgeResearchLaunchID == owner, gameBridgePreparationTask == nil,
++                   !library.launching, library.startingJIT == nil, library.current == nil,
++                   wine_process_is_running() == 0, wineserver_is_running() == 0 {
++                    gameBridgeResearchLaunchTask?.cancel()
++                }
 +            } catch GameBridgeContentRuntime.Failure.stopEntryUnavailable {
 +                gameBridgeCancellationMessage = "Unable to stop: Wine is active or the launch cannot be cancelled."
 +            } catch GameBridgeContentRuntime.Failure.cancellationNotObserved {
@@ -484,6 +496,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                      wineserver_is_running() == 0, let task = gameBridgePreparationTask else {
 +                    return false
 +                }
++                gameBridgeCancelledPreparationOwner = gameBridgePreparationOwner
 +                task.cancel()
 +                return true
 +            }
@@ -706,8 +719,14 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +        guard !gameBridgeCoordinatorBusy else { return }
 +        gameBridgeCoordinatorBusy = true
 +        gameBridgeCoordinatorReady = false
-+        Task { @MainActor in
++        gameBridgeCancelledPreparationOwner = nil
++        let launchID = UUID()
++        gameBridgeResearchLaunchID = launchID
++        gameBridgeResearchLaunchTask = Task { @MainActor in
 +            defer {
++                gameBridgeResearchLaunchTask = nil
++                gameBridgeResearchLaunchID = nil
++                gameBridgeCancelledPreparationOwner = nil
 +                gameBridgeCoordinatorBusy = false
 +                gameBridgeRefreshRecoveryReadiness()
 +            }
@@ -718,6 +737,8 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                gameBridgeFinishMessage = ""
 +                try await coordinator.launch(decision)
 +                gameBridgeCoordinatorMessage = "Coordinator observed Wine running; Steam readiness unverified."
++            } catch is CancellationError {
++                gameBridgeCoordinatorMessage = "Coordinator launch cancelled; session journal retained. Recover required."
 +            } catch LocalEngineLaunchCoordinator.Failure.recoveryRequired {
 +                gameBridgeCoordinatorMessage = "Research journal requires recovery before launch."
 +            } catch LocalEngineLaunchCoordinator.Failure.notRestored {
@@ -753,9 +774,12 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +        gameBridgeAuditMessage = ""
 +        gameBridgeCancellationMessage = ""
 +        gameBridgePreparing = true
++        gameBridgePreparationOwner = coordinated ? gameBridgeResearchLaunchID : nil
++        gameBridgeCancelledPreparationOwner = nil
 +        gameBridgePreparationTask = Task { @MainActor in
 +            defer {
 +                gameBridgePreparationTask = nil
++                gameBridgePreparationOwner = nil
 +                gameBridgePreparing = false
 +            }
 +            do {
@@ -801,6 +825,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                    // Last cancellation check and ownership handoff are synchronous on MainActor.
 +                    try Task.checkCancellation()
 +                    gameBridgePreparationTask = nil
++                    gameBridgePreparationOwner = nil
 +                    launchLibraryEntry(entry)
 +                } else {
 +                    try Task.checkCancellation()
@@ -903,14 +928,14 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
      /// verticalSizeClass: iPad is .regular in BOTH orientations, so the size-class
      /// test kept the portrait tooling (badges, buttons, log) on screen after
      /// rotating. On iPad the keyboard is excluded from the measurement, otherwise
-@@ -2645,5 +3514,5 @@
+@@ -2645,5 +3539,5 @@
          }
          // ml2021: Big Picture's batch exists only once written; the preflight checks the file.
 -        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch() {
 +        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch(appID: entry.gameBridgeAppLaunchID) {
              library.error = "Big Picture needs Madeira Dock's Steam components (Settings › Steam) to start from."
              return
-@@ -2765,10 +3634,43 @@
+@@ -2765,10 +3659,43 @@
          MadeiraExtensionProbe.runIfRequested()   /* ml1310: env.MADEIRA_EXT_PROBE = 1 only */
  
          // Start a main thread heartbeat to diagnose hang

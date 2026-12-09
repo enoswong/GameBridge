@@ -60,6 +60,7 @@ public actor MadeiraProcessControl: LocalEngineProcessControl, ResearchIdleObser
         busy = true
         defer { busy = false }
         guard try await runtime.observe().idle else { throw Failure.notIdle }
+        try Task.checkCancellation()
         try await runtime.requestSteam()
         try await waitForState(starting: true)
     }
@@ -79,6 +80,7 @@ public actor MadeiraProcessControl: LocalEngineProcessControl, ResearchIdleObser
         while true {
             try Task.checkCancellation()
             let state = try await runtime.observe()
+            try Task.checkCancellation()
             if starting ? (state.wineRunning && state.serverRunning && !state.launchPending) : state.idle {
                 return
             }

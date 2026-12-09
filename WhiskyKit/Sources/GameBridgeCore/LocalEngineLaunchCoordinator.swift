@@ -149,7 +149,9 @@ public actor LocalEngineLaunchCoordinator {
                 try Self.publishJournalLocked(key, at: marker)
                 return try Self.journalIdentity(at: marker, baseline: key)
             }
+            try Task.checkCancellation()
             try await control.startBaseline(baseline)
+            try Task.checkCancellation()
             try await session.didStart(lease)
         } catch {
             try await session.didFail(lease)

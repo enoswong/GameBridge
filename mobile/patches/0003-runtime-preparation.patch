@@ -714,7 +714,7 @@ diff --git a/app/Madeira/MadeiraProcessControl.swift b/app/Madeira/MadeiraProces
 new file mode 100644
 --- /dev/null
 +++ b/app/Madeira/MadeiraProcessControl.swift
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,110 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +import Foundation
 +
@@ -777,6 +777,7 @@ new file mode 100644
 +        busy = true
 +        defer { busy = false }
 +        guard try await runtime.observe().idle else { throw Failure.notIdle }
++        try Task.checkCancellation()
 +        try await runtime.requestSteam()
 +        try await waitForState(starting: true)
 +    }
@@ -796,6 +797,7 @@ new file mode 100644
 +        while true {
 +            try Task.checkCancellation()
 +            let state = try await runtime.observe()
++            try Task.checkCancellation()
 +            if starting ? (state.wineRunning && state.serverRunning && !state.launchPending) : state.idle {
 +                return
 +            }
@@ -827,7 +829,7 @@ diff --git a/app/Madeira/LocalEngineLaunchCoordinator.swift b/app/Madeira/LocalE
 new file mode 100644
 --- /dev/null
 +++ b/app/Madeira/LocalEngineLaunchCoordinator.swift
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,231 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +import Foundation
 +import Darwin
@@ -979,7 +981,9 @@ new file mode 100644
 +                try Self.publishJournalLocked(key, at: marker)
 +                return try Self.journalIdentity(at: marker, baseline: key)
 +            }
++            try Task.checkCancellation()
 +            try await control.startBaseline(baseline)
++            try Task.checkCancellation()
 +            try await session.didStart(lease)
 +        } catch {
 +            try await session.didFail(lease)
