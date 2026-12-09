@@ -28,7 +28,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
              .navigationBarTitleDisplayMode(.inline)
              .toolbarBackground(.regularMaterial, for: .navigationBar)
              // The library keeps a material bar only before iOS 26. From iOS 26 the
-@@ -1399,12 +1409,600 @@
+@@ -1399,12 +1409,725 @@
              }
              // A Home Screen shortcut (madeira://play?exe=...) starts its library entry,
              // now or, from a cold start, once the library is up.
@@ -54,6 +54,10 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +    @State private var gameBridgePreparationTask: Task<Void, Never>?
 +    @State private var gameBridgeCancellationInFlight = false
 +    @State private var gameBridgeCancellationMessage = ""
++    @State private var gameBridgeCoordinatorBusy = false
++    @State private var gameBridgeCoordinatorMessage = ""
++    @State private var gameBridgeCoordinatorReady = false
++    @State private var gameBridgeCoordinator: LocalEngineLaunchCoordinator?
 +    @State private var gameBridgeAuditMessage = ""
 +    @State private var gameBridgeStage = "Ready to check"
 +    @State private var gameBridgeSupportStatus = ""
@@ -76,7 +80,19 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                }
 +                .buttonStyle(.borderedProminent)
 +                .controlSize(.large)
-+                .disabled(gameBridgePreparing || library.startingJIT != nil || library.launching)
++                .disabled(gameBridgePreparing || library.startingJIT != nil || library.launching || gameBridgeCoordinatorBusy)
++                Button("Launch via research coordinator") {
++                    gameBridgeLaunchResearch()
++                }
++                .buttonStyle(.bordered)
++                .disabled(!gameBridgeCoordinatorReady || !gameBridgeResearchIdle || gameBridgeCoordinatorBusy)
++                Button("Check research readiness") {
++                    gameBridgeRefreshResearchReadiness()
++                }
++                .disabled(gameBridgeCoordinatorBusy)
++                Text(gameBridgeResearchIdle ? gameBridgeCoordinatorMessage : "Research launch requires idle Wine.")
++                    .font(.caption).foregroundStyle(.secondary)
++                .task { gameBridgeRefreshResearchReadiness() }
 +                if gameBridgePreparing {
 +                    ProgressView(gameBridgeStage)
 +                    if gameBridgeCanCancelPreparation {
@@ -429,7 +445,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +    // Bind the existing Steam request and native observations on the UI actor.
 +    // No completion callback is available; the lifecycle controller observes Wine.
 +    @MainActor
-+    private func gameBridgeRuntimeBridge() -> some MadeiraRuntimeBridge {
++    private func gameBridgeRuntimeBridge(coordinated: Bool = false) -> some MadeiraRuntimeBridge {
 +        GameBridgeContentRuntime(
 +            openSteam: {
 +                guard !gameBridgeCancellationInFlight, !gameBridgePreparing,
@@ -439,7 +455,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                      SigningStatus.current.debuggable else {
 +                    throw GameBridgeContentRuntime.Failure.launchRefused
 +                }
-+                gameBridgeOpenSteam()
++                gameBridgeOpenSteam(coordinated: coordinated)
 +            },
 +            pending: { gameBridgePreparing || library.launching || library.startingJIT != nil },
 +            wineRunning: { wine_process_is_running() != 0 },
@@ -457,19 +473,128 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +        )
 +    }
 +
++    // The isolated fixture is provisioned separately; never create or seed it from the Steam prefix.
++    private struct GameBridgeResearchEvidence: Decodable {
++        let context: LocalEngineSelection.Context
++        let baseline: LocalEngineSelection.Key
++        let engine: LocalEngineSelection.Engine
++        let evidence: [LocalEngineSelection.Evidence]
++        let minimumFPS: Double
++        let memoryBudgetMiB: Double
++    }
++
++    private enum GameBridgeResearchFailure: LocalizedError {
++        case missingFixture, invalidRollback, recoveryRequired, notIdle, missingEvidence
++
++        var errorDescription: String? {
++            switch self {
++            case .missingFixture: return "Missing isolated research fixture."
++            case .invalidRollback: return "Research rollback is not prepared or failed verification."
++            case .recoveryRequired: return "Research journal requires recovery before launch."
++            case .notIdle: return "Research launch requires idle Wine and no pending preparation."
++            case .missingEvidence: return "Missing or unqualified baseline evidence for this research build."
++            }
++        }
++    }
++
++    @MainActor
++    private var gameBridgeResearchIdle: Bool {
++        !gameBridgePreparing && !gameBridgeCancellationInFlight && !library.launching &&
++            library.startingJIT == nil && library.current == nil && !VCRedistModel.shared.busy &&
++            wine_process_is_running() == 0 && wineserver_is_running() == 0
++    }
++
++    @MainActor
++    private func gameBridgeResearchInputs() throws
++        -> (ResearchFileRollback, URL, LocalEngineSelection.Key, LocalEngineSelection.Decision) {
++        guard gameBridgeResearchIdle else { throw GameBridgeResearchFailure.notIdle }
++        let manager = FileManager.default
++        guard let support = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
++            throw GameBridgeResearchFailure.missingFixture
++        }
++        let root = support.appendingPathComponent("GameBridgeResearch", isDirectory: true)
++        // Refuse a linked root or a root redirected outside the app's private support directory.
++        guard root.resolvingSymlinksInPath().standardizedFileURL ==
++                support.resolvingSymlinksInPath().standardizedFileURL
++                    .appendingPathComponent("GameBridgeResearch", isDirectory: true),
++              (try? manager.attributesOfItem(atPath: root.path)[.type] as? FileAttributeType) == .typeDirectory,
++              let rollback = try? ResearchFileRollback(root: root) else {
++            throw GameBridgeResearchFailure.missingFixture
++        }
++        let journal = root.appendingPathComponent("session.json")
++        if manager.fileExists(atPath: journal.path) ||
++            (try? manager.attributesOfItem(atPath: journal.path)) != nil {
++            throw GameBridgeResearchFailure.recoveryRequired
++        }
++        guard (try? rollback.verify()) == true else { throw GameBridgeResearchFailure.invalidRollback }
++        // File hashes alone are not gameplay evidence. Require separately supplied baseline evidence.
++        let evidenceURL = root.appendingPathComponent("baseline-evidence.json")
++        guard (try? manager.attributesOfItem(atPath: evidenceURL.path)[.type] as? FileAttributeType) == .typeRegular,
++              let data = try? Data(contentsOf: evidenceURL), data.count <= 256 * 1024,
++              let report = try? JSONDecoder().decode(GameBridgeResearchEvidence.self, from: data),
++              report.context.appBuild == Bundle.main.infoDictionary?["CFBundleVersion"] as? String,
++              report.context.osBuild == ProcessInfo.processInfo.operatingSystemVersionString,
++              report.context.platform == (UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone),
++              report.engine.key == report.baseline, SigningStatus.current.debuggable else {
++            throw GameBridgeResearchFailure.missingEvidence
++        }
++        let decision = LocalEngineSelection.select(
++            context: report.context, baseline: report.baseline, engines: [report.engine],
++            evidence: report.evidence, minimumFPS: report.minimumFPS, memoryBudgetMiB: report.memoryBudgetMiB)
++        guard decision.reason == .verifiedBaseline, decision.selected == report.baseline else {
++            throw GameBridgeResearchFailure.missingEvidence
++        }
++        return (rollback, journal, report.baseline, decision)
++    }
++
++    @MainActor
++    private func gameBridgeRefreshResearchReadiness() {
++        do {
++            _ = try gameBridgeResearchInputs()
++            gameBridgeCoordinatorReady = true
++            gameBridgeCoordinatorMessage = "Research baseline checks passed; explicit launch required."
++        } catch {
++            gameBridgeCoordinatorReady = false
++            gameBridgeCoordinatorMessage = error.localizedDescription
++        }
++    }
++
++    @MainActor
++    private func gameBridgeLaunchResearch() {
++        guard !gameBridgeCoordinatorBusy else { return }
++        gameBridgeCoordinatorBusy = true
++        gameBridgeCoordinatorReady = false
++        Task { @MainActor in
++            defer { gameBridgeCoordinatorBusy = false }
++            do {
++                let (rollback, journal, baseline, decision) = try gameBridgeResearchInputs()
++                let coordinator = gameBridgeResearchCoordinator(baseline: baseline, rollback: rollback, journal: journal)
++                gameBridgeCoordinator = coordinator
++                try await coordinator.launch(decision)
++                gameBridgeCoordinatorMessage = "Coordinator observed Wine running; Steam readiness unverified."
++            } catch LocalEngineLaunchCoordinator.Failure.recoveryRequired {
++                gameBridgeCoordinatorMessage = "Research journal requires recovery before launch."
++            } catch LocalEngineLaunchCoordinator.Failure.notRestored {
++                gameBridgeCoordinatorMessage = "Research baseline not restored; launch refused."
++            } catch {
++                gameBridgeCoordinatorMessage = "Research launch not confirmed: " + error.localizedDescription
++            }
++        }
++    }
++
 +    /// Explicit research-only composition; no automatic engine selection or launch.
 +    @MainActor
 +    private func gameBridgeResearchCoordinator(
 +        baseline: LocalEngineSelection.Key, rollback: ResearchFileRollback, journal: URL
 +    ) -> LocalEngineLaunchCoordinator {
-+        let lifecycle = MadeiraProcessControl(baseline: baseline, runtime: gameBridgeRuntimeBridge())
++        let lifecycle = MadeiraProcessControl(baseline: baseline, runtime: gameBridgeRuntimeBridge(coordinated: true))
 +        let control = ResearchRollbackProcessControl(baseline: baseline, rollback: rollback, lifecycle: lifecycle)
 +        return LocalEngineLaunchCoordinator(baseline: baseline, control: control, journal: journal)
 +    }
 +
 +    @MainActor
-+    private func gameBridgeOpenSteam(launch: Bool = true, appID: Int? = nil) {
-+        guard !gameBridgeCancellationInFlight, !gameBridgePreparing,
++    private func gameBridgeOpenSteam(launch: Bool = true, appID: Int? = nil, coordinated: Bool = false) {
++        guard (!gameBridgeCoordinatorBusy || coordinated), !gameBridgeCancellationInFlight, !gameBridgePreparing,
 +              library.current == nil, library.startingJIT == nil,
 +              !library.launching, !VCRedistModel.shared.busy,
 +              wine_process_is_running() == 0, wineserver_is_running() == 0 else { return }
@@ -632,14 +757,14 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
      /// verticalSizeClass: iPad is .regular in BOTH orientations, so the size-class
      /// test kept the portrait tooling (badges, buttons, log) on screen after
      /// rotating. On iPad the keyboard is excluded from the measurement, otherwise
-@@ -2645,5 +3243,5 @@
+@@ -2645,5 +3368,5 @@
          }
          // ml2021: Big Picture's batch exists only once written; the preflight checks the file.
 -        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch() {
 +        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch(appID: entry.gameBridgeAppLaunchID) {
              library.error = "Big Picture needs Madeira Dock's Steam components (Settings › Steam) to start from."
              return
-@@ -2765,10 +3363,43 @@
+@@ -2765,10 +3488,43 @@
          MadeiraExtensionProbe.runIfRequested()   /* ml1310: env.MADEIRA_EXT_PROBE = 1 only */
  
          // Start a main thread heartbeat to diagnose hang

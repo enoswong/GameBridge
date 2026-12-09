@@ -6,7 +6,10 @@ import XCTest
 
 /// Only process state is simulated; all backup and recovery operations use real files.
 private actor ResearchFixtureLifecycle: LocalEngineProcessControl {
+    private(set) var startRequests = 0
+
     func startBaseline(_ key: LocalEngineSelection.Key) async throws {
+        startRequests += 1
         throw CocoaError(.featureUnsupported)
     }
     func stop() async throws {}
@@ -35,6 +38,33 @@ final class ResearchFileRollbackTests: XCTestCase {
             try Data(name.utf8).write(to: root.appendingPathComponent(name))
         }
         return try ResearchFileRollback(root: root).prepare()
+    }
+
+    func testCoordinatorRejectsUnverifiedRollbackAndExistingJournal() async throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try seed(root)
+        let journal = root.appendingPathComponent("session.json")
+        let rollback = try ResearchFileRollback(root: root)
+        let lifecycle = ResearchFixtureLifecycle()
+        let control = ResearchRollbackProcessControl(baseline: key, rollback: rollback, lifecycle: lifecycle)
+        let decision = LocalEngineSelection.Decision(selected: key, reason: .verifiedBaseline)
+        try Data("changed".utf8).write(to: root.appendingPathComponent(names[0]))
+        let first = LocalEngineLaunchCoordinator(baseline: key, control: control, journal: journal)
+        do {
+            try await first.launch(decision)
+            XCTFail("Unverified rollback accepted")
+        } catch LocalEngineLaunchCoordinator.Failure.notRestored {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
+        try rollback.restore()
+        try JSONEncoder().encode(key).write(to: journal)
+        let second = LocalEngineLaunchCoordinator(baseline: key, control: control, journal: journal)
+        do {
+            try await second.launch(decision)
+            XCTFail("Existing journal accepted")
+        } catch LocalEngineLaunchCoordinator.Failure.recoveryRequired {}
+        let starts = await lifecycle.startRequests
+        XCTAssertEqual(starts, 0)
     }
 
     func testCoordinatorRestartRestoresRecordedHashes() async throws {
