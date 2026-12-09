@@ -100,6 +100,37 @@ final class GameBridgeContentRuntimeTests: XCTestCase {
         XCTAssertFalse(try bridge.observe().idle)
     }
 
+    @MainActor func testHandedOffJITWaitFailsClosedAndRetainsJournal() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data().write(to: root.appendingPathComponent(".gamebridge-research-fixture"))
+        let journal = root.appendingPathComponent("session.json")
+        let key = LocalEngineSelection.Key(engine: "fixture", revision: "1", profile: "stable")
+        let record = try JSONEncoder().encode(key)
+        try record.write(to: journal)
+        for (wine, server) in [(false, false), (true, false), (false, true), (true, true)] {
+            let fixture = PreparationFixture()
+            // Pending JIT handoff: there is no preparation Task left to cancel.
+            fixture.preparing = true
+            fixture.wineRunning = wine
+            fixture.serverRunning = server
+            let bridge = fixture.bridge()
+            let block = GameBridgeContentRuntime.jitWaitCancellationBlock(wineRunning: wine, serverRunning: server)
+            XCTAssertEqual(block, wine || server ? .activeWine : .withdrawalUnavailable)
+            do {
+                try await bridge.requestStop()
+                XCTFail("Handed-off JIT wait was accepted as cancelled")
+            } catch GameBridgeContentRuntime.Failure.stopEntryUnavailable {}
+            XCTAssertTrue(try bridge.observe().launchPending)
+            XCTAssertFalse(try bridge.observe().idle)
+            XCTAssertEqual(fixture.cancelRequests, wine || server ? 0 : 1)
+            XCTAssertEqual(fixture.launches, 0)
+            XCTAssertEqual(try Data(contentsOf: journal), record)
+            XCTAssertEqual(try LocalEngineLaunchCoordinator.recordedBaseline(at: journal), key)
+        }
+    }
+
     @MainActor func testWineAppearingDuringCancellationIsNotSuccess() async throws {
         let fixture = PreparationFixture()
         fixture.preparing = true

@@ -15,6 +15,25 @@ import Foundation
         }
     }
 
+    // A handed-off JIT provider request has no verified App-owned withdrawal API.
+    // This is a status only: do not clear pending state, synthesize callbacks or stop Wine.
+    enum JITWaitCancellationBlock: Equatable {
+        case activeWine, withdrawalUnavailable
+
+        var message: String {
+            switch self {
+            case .activeWine:
+                return "Cannot cancel JIT wait while Wine or wineserver is running; no verified stop entry."
+            case .withdrawalUnavailable:
+                return "JIT wait handed off; no verified withdrawal entry. The pending launch may still start."
+            }
+        }
+    }
+
+    static func jitWaitCancellationBlock(wineRunning: Bool, serverRunning: Bool) -> JITWaitCancellationBlock {
+        wineRunning || serverRunning ? .activeWine : .withdrawalUnavailable
+    }
+
     private let openSteam: @MainActor () throws -> Void
     private let pending: @MainActor () -> Bool
     private let wineRunning: @MainActor () -> Bool

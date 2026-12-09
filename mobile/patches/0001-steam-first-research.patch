@@ -28,7 +28,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
              .navigationBarTitleDisplayMode(.inline)
              .toolbarBackground(.regularMaterial, for: .navigationBar)
              // The library keeps a material bar only before iOS 26. From iOS 26 the
-@@ -1399,12 +1409,896 @@
+@@ -1399,12 +1409,906 @@
              }
              // A Home Screen shortcut (madeira://play?exe=...) starts its library entry,
              // now or, from a cold start, once the library is up.
@@ -125,6 +125,16 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                    }
 +                } else if library.startingJIT != nil {
 +                    ProgressView("Waiting for JIT permission…")
++                    if gameBridgePreparationTask == nil {
++                        let block = GameBridgeContentRuntime.jitWaitCancellationBlock(
++                            wineRunning: wine_process_is_running() != 0,
++                            serverRunning: wineserver_is_running() != 0)
++                        Text(block.message)
++                            .font(.caption).foregroundStyle(.secondary)
++                        Text("Any research session journal is retained. Recover only after the pending launch clears and Wine is idle.")
++                            .font(.caption).foregroundStyle(.secondary)
++                            .accessibilityIdentifier("gamebridge-jit-withdrawal-unavailable")
++                    }
 +                }
 +                Text(gameBridgeStage).font(.caption).foregroundStyle(.secondary)
 +                if !gameBridgeCancellationMessage.isEmpty {
@@ -928,14 +938,14 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
      /// verticalSizeClass: iPad is .regular in BOTH orientations, so the size-class
      /// test kept the portrait tooling (badges, buttons, log) on screen after
      /// rotating. On iPad the keyboard is excluded from the measurement, otherwise
-@@ -2645,5 +3539,5 @@
+@@ -2645,5 +3549,5 @@
          }
          // ml2021: Big Picture's batch exists only once written; the preflight checks the file.
 -        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch() {
 +        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch(appID: entry.gameBridgeAppLaunchID) {
              library.error = "Big Picture needs Madeira Dock's Steam components (Settings › Steam) to start from."
              return
-@@ -2765,10 +3659,43 @@
+@@ -2765,10 +3669,43 @@
          MadeiraExtensionProbe.runIfRequested()   /* ml1310: env.MADEIRA_EXT_PROBE = 1 only */
  
          // Start a main thread heartbeat to diagnose hang
