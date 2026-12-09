@@ -87,9 +87,14 @@ jobs:
           cmp "$RUNNER_TEMP/expected-protect.h" "$fex/FEXCore/include/FEXCore/Utils/AllocatorHooks.h"
           cmp "$RUNNER_TEMP/expected-guard.h" "$fex/Source/Windows/Common/JITGuardPage.h"
           python3 - "$RESEARCH_WORKSPACE" <<'PY'
-          import hashlib, pathlib, sys, zipfile
+          import hashlib, json, os, pathlib, sys, zipfile
           root = pathlib.Path(sys.argv[1])
           ipa = root / "dist/Madeira.ipa"
+          record = dict(variant=os.environ["VARIANT"], source_sha=os.environ["GITHUB_SHA"],
+                        fex_revision="1dc6ed4932bd231df1c53dd7b8043ffdee0ac34a",
+                        toolchain="Xcode 27.1 / iPhoneOS 27.1 / arm64")
+          for key, filename in (("protect_header", "expected-protect.h"), ("guard_header", "expected-guard.h")):
+              record[key] = hashlib.sha256((pathlib.Path(os.environ["RUNNER_TEMP"]) / filename).read_bytes()).hexdigest()
           with zipfile.ZipFile(ipa) as archive:
               for name in ("arm64ec-windows/xtajit64.dll", "aarch64-windows/xtajit.dll"):
                   with (root / "app/Madeira" / name).open("rb") as source:
@@ -99,11 +104,48 @@ jobs:
                   if actual != expected:
                       raise SystemExit("Packaged module mismatch: " + name)
                   print(name, actual)
+                  record["xtajit64" if "xtajit64" in name else "xtajit"] = actual
           with ipa.open("rb") as stream:
-              print("IPA SHA256:", hashlib.file_digest(stream, "sha256").hexdigest())
+              record["ipa"] = hashlib.file_digest(stream, "sha256").hexdigest()
+          print("IPA SHA256:", record["ipa"])
+          output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "fex-identity.json"
+          output.write_text(json.dumps(record, sort_keys=True) + "\n")
           PY
           echo "Local build only; no signing, installation or performance acceptance."
+      - name: Upload identity metadata only
+        uses: actions/upload-artifact@v4
+        with:
+          name: fex-identity-${{ matrix.variant }}
+          path: ${{ runner.temp }}/fex-identity.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Final diagnostics
         if: always()
         run: df -h
-# No artifact upload, release, signing changes, or persistent cache enablement.
+  compare-identities:
+    needs: native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fex-identity-*
+          path: identity-records
+      - name: Verify matrix identities
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path("identity-records")
+          variants = ("baseline", "protect", "guard", "both")
+          rows = []
+          for variant in variants:
+              row = json.loads((root / ("fex-identity-" + variant) / "fex-identity.json").read_text())
+              if row["variant"] != variant or row["source_sha"] != os.environ["GITHUB_SHA"]:
+                  raise SystemExit("Artifact identity mismatch")
+              rows.append(row)
+          pathlib.Path("matrix-identities.json").write_text(json.dumps(rows))
+          PY
+          python3 scripts/audit-fex-build-identities.py matrix-identities.json
+# Only JSON metadata is uploaded; no IPA, DLL, release or signing changes.
