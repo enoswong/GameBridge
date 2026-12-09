@@ -54,6 +54,7 @@ jobs:
       - name: Test disabled FEX cache research and build identity audit
         run: |
           python3 scripts/test-fex-cache-research.py
+          python3 scripts/test-fex-unixlib-research.py
           python3 scripts/test-fex-build-identities.py
       - name: Test physical FEX evidence matrix gate
         run: python3 scripts/test-fex-device-matrix.py
