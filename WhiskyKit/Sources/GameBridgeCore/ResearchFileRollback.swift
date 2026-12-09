@@ -119,15 +119,18 @@ public struct ResearchFileRollback: Sendable {
             throw Failure.unsafePath
         }
         defer { _ = closedir(stream) }
-        let removed = try scanSessionTemporaries(directory: directory, stream: stream)
+        let removed = try scanSessionTemporaries(directory: directory, nextEntry: { readdir(stream) })
         if removed > 0, fsync(directory) != 0 { throw Failure.unsafePath }
     }
 
-    private func scanSessionTemporaries(directory: Int32, stream: OpaquePointer) throws -> Int {
+    // Keep DIR's SDK-specific imported pointer type at the fdopendir/readdir call site.
+    private func scanSessionTemporaries(
+        directory: Int32, nextEntry: () -> UnsafeMutablePointer<dirent>?
+    ) throws -> Int {
         var removed = 0
         for _ in 0..<4096 {
             errno = 0
-            guard let entry = readdir(stream) else {
+            guard let entry = nextEntry() else {
                 if errno != 0 { throw Failure.unsafePath }
                 break
             }
