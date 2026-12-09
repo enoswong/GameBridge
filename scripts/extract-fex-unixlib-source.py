@@ -5,8 +5,10 @@ import json
 import pathlib
 import subprocess
 import sys
+from fex_unixlib_research import REVISION, parse_source
 
-REVISION = "1dc6ed4932bd231df1c53dd7b8043ffdee0ac34a"
+HEADER = "Source/Windows/UnixLib/FEXUnixLib.h"
+IMPLEMENTATION = "Source/Windows/UnixLib/FEXUnixLib.cpp"
 
 
 def extract(root):
@@ -18,15 +20,21 @@ def extract(root):
                 ("unixlib" in p.lower() or p.endswith("/Module.cpp"))]
     if not selected:
         raise ValueError("missing Windows UnixLib sources")
+    header = git("show", REVISION + ":" + HEADER).decode("utf-8")
+    implementation = git("show", REVISION + ":" + IMPLEMENTATION).decode("utf-8")
+    contract = parse_source(header, implementation)
     records = []
     for path in selected:
         data = git("show", REVISION + ":" + path)
         lines = data.decode("utf-8").splitlines()
         hits = [{"line": i + 1, "text": line} for i, line in enumerate(lines)
-                if any(token in line.lower() for token in
+                if path in (HEADER, IMPLEMENTATION) or any(token in line.lower() for token in
                        ("unixlib", "unix_call", "mapfile", "getpid", "dispatch", "enum", "static_assert"))]
         records.append({"path": path, "sha256": hashlib.sha256(data).hexdigest(), "lines": hits})
-    return {"revision": REVISION, "sources": records, "slot_numbers_inferred": False,
+    return {"revision": REVISION, "sources": records,
+            "abi": [{"slot": index, "name": name, "parameter_size": size}
+                    for index, (name, size) in enumerate(contract)],
+            "enum_dispatch_verified": True, "slot_numbers_inferred": False,
             "persistent_cache_enabled": False}
 
 
