@@ -12,13 +12,38 @@ public protocol LocalEngineProcessControl: Sendable {
 
 /// Durable recovery marker. The caller must supply a private app-owned directory.
 public actor LocalEngineLaunchCoordinator {
-    public enum Failure: Error { case recoveryRequired, notRestored, busy, invalidJournal }
+    public enum Failure: Error { case recoveryRequired, notRestored, busy, invalidJournal, noActiveLease, sessionNotRunning }
     private let session: LocalEngineSession
     private let baseline: LocalEngineSelection.Key
     private let control: any LocalEngineProcessControl
     private let journal: URL
     private var active: LocalEngineSession.Lease?
     private var busy = false
+    private var launchedJournalIdentity: JournalIdentity?
+
+    private struct JournalIdentity: Equatable {
+        let device: UInt64
+        let inode: UInt64
+        let created: Date
+        let modified: Date
+        let bytes: Data
+    }
+
+    private func journalIdentity() throws -> JournalIdentity {
+        guard try Self.recordedBaseline(at: journal) == baseline,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: journal.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let device = attributes[.systemNumber] as? NSNumber,
+              let inode = attributes[.systemFileNumber] as? NSNumber,
+              let created = attributes[.creationDate] as? Date,
+              let modified = attributes[.modificationDate] as? Date,
+              let bytes = try? Data(contentsOf: journal), bytes.count <= 16 * 1024,
+              (try? JSONDecoder().decode(LocalEngineSelection.Key.self, from: bytes)) == baseline else {
+            throw Failure.invalidJournal
+        }
+        return JournalIdentity(device: device.uint64Value, inode: inode.uint64Value,
+                               created: created, modified: modified, bytes: bytes)
+    }
 
     public init(baseline: LocalEngineSelection.Key, control: any LocalEngineProcessControl, journal: URL) {
         self.baseline = baseline
@@ -60,6 +85,7 @@ public actor LocalEngineLaunchCoordinator {
                 throw Failure.notRestored
             }
             try JSONEncoder().encode(baseline).write(to: journal, options: .atomic)
+            launchedJournalIdentity = try journalIdentity()
             try await control.startBaseline(baseline)
             try await session.didStart(lease)
         } catch {
@@ -94,12 +120,21 @@ public actor LocalEngineLaunchCoordinator {
     }
 
     public func finish() async throws {
-        guard !busy, let lease = active else { throw Failure.busy }
+        guard !busy else { throw Failure.busy }
+        guard let lease = active else { throw Failure.noActiveLease }
         busy = true
         defer { busy = false }
+        guard case .running(let current) = await session.state, current == lease else {
+            throw Failure.sessionNotRunning
+        }
         guard try await control.isStopped() else { throw Failure.notRestored }
+        guard let expected = launchedJournalIdentity, try journalIdentity() == expected else {
+            throw Failure.invalidJournal
+        }
+        // No suspension between the final journal check and removal. No file rollback on normal exit.
+        try FileManager.default.removeItem(at: journal)
         try await session.didExit(lease, processStopped: true)
         active = nil
-        try FileManager.default.removeItem(at: journal)
+        launchedJournalIdentity = nil
     }
 }

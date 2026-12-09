@@ -28,7 +28,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
              .navigationBarTitleDisplayMode(.inline)
              .toolbarBackground(.regularMaterial, for: .navigationBar)
              // The library keeps a material bar only before iOS 26. From iOS 26 the
-@@ -1399,12 +1409,811 @@
+@@ -1399,12 +1409,871 @@
              }
              // A Home Screen shortcut (madeira://play?exe=...) starts its library entry,
              // now or, from a cold start, once the library is up.
@@ -59,6 +59,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +    @State private var gameBridgeCoordinatorReady = false
 +    @State private var gameBridgeRecoveryReady = false
 +    @State private var gameBridgeRecoveryMessage = ""
++    @State private var gameBridgeFinishMessage = ""
 +    @State private var gameBridgeCoordinator: LocalEngineLaunchCoordinator?
 +    @State private var gameBridgeAuditMessage = ""
 +    @State private var gameBridgeStage = "Ready to check"
@@ -101,6 +102,13 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                .buttonStyle(.bordered)
 +                .disabled(!gameBridgeRecoveryReady || !gameBridgeResearchIdle || gameBridgeCoordinatorBusy)
 +                Text(gameBridgeRecoveryStatus)
++                    .font(.caption).foregroundStyle(.secondary)
++                Button("Finish research session") {
++                    gameBridgeFinishResearch()
++                }
++                .buttonStyle(.bordered)
++                .disabled(gameBridgeCoordinator == nil || !gameBridgeResearchIdle || gameBridgeCoordinatorBusy)
++                Text(gameBridgeFinishStatus)
 +                    .font(.caption).foregroundStyle(.secondary)
 +                if gameBridgePreparing {
 +                    ProgressView(gameBridgeStage)
@@ -565,6 +573,56 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +    }
 +
 +    @MainActor
++    private var gameBridgeFinishStatus: String {
++        if wine_process_is_running() != 0 || wineserver_is_running() != 0 {
++            return "Finish unavailable: no verified stop entry for running Wine."
++        }
++        if !gameBridgeResearchIdle { return "Finish requires idle Wine and no pending launch." }
++        if !gameBridgeFinishMessage.isEmpty { return gameBridgeFinishMessage }
++        if gameBridgeCoordinator == nil {
++            return "No retained research session in this process; use recovery for any remaining journal."
++        }
++        return "Finish the retained session without restoring research files."
++    }
++
++    @MainActor
++    private func gameBridgeFinishResearch() {
++        guard !gameBridgeCoordinatorBusy, gameBridgeResearchIdle else { return }
++        guard let coordinator = gameBridgeCoordinator else {
++            gameBridgeFinishMessage = "No retained research session; any journal is preserved."
++            return
++        }
++        gameBridgeCoordinatorBusy = true
++        gameBridgeFinishMessage = ""
++        Task { @MainActor in
++            defer {
++                gameBridgeCoordinatorBusy = false
++                gameBridgeRefreshRecoveryReadiness()
++            }
++            guard gameBridgeResearchIdle, gameBridgeCoordinator === coordinator else {
++                gameBridgeFinishMessage = "Finish refused: session changed or Wine is not idle."
++                return
++            }
++            do {
++                try await coordinator.finish()
++                gameBridgeCoordinator = nil
++                gameBridgeCoordinatorReady = false
++                gameBridgeFinishMessage = "Research session finished; journal removed, files not restored."
++            } catch LocalEngineLaunchCoordinator.Failure.noActiveLease {
++                gameBridgeFinishMessage = "No active research lease; any journal is preserved."
++            } catch LocalEngineLaunchCoordinator.Failure.sessionNotRunning {
++                gameBridgeFinishMessage = "Session is not running; journal preserved for recovery."
++            } catch LocalEngineLaunchCoordinator.Failure.notRestored {
++                gameBridgeFinishMessage = "Finish refused: Wine is not idle."
++            } catch LocalEngineLaunchCoordinator.Failure.invalidJournal {
++                gameBridgeFinishMessage = "Invalid, linked or replaced journal; finish not confirmed."
++            } catch {
++                gameBridgeFinishMessage = "Research finish not confirmed: " + error.localizedDescription
++            }
++        }
++    }
++
++    @MainActor
 +    private var gameBridgeRecoveryStatus: String {
 +        if wine_process_is_running() != 0 || wineserver_is_running() != 0 {
 +            return "Recovery unavailable: no verified stop entry for running Wine."
@@ -616,6 +674,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                    throw LocalEngineLaunchCoordinator.Failure.invalidJournal
 +                }
 +                gameBridgeCoordinator = nil
++                gameBridgeFinishMessage = ""
 +                gameBridgeRecoveryMessage = "Research session recovered; session journal removed."
 +            } catch LocalEngineLaunchCoordinator.Failure.invalidJournal {
 +                gameBridgeRecoveryMessage = "Invalid or linked research journal; recovery not confirmed."
@@ -656,6 +715,7 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
 +                let (rollback, journal, baseline, decision) = try gameBridgeResearchInputs()
 +                let coordinator = gameBridgeResearchCoordinator(baseline: baseline, rollback: rollback, journal: journal)
 +                gameBridgeCoordinator = coordinator
++                gameBridgeFinishMessage = ""
 +                try await coordinator.launch(decision)
 +                gameBridgeCoordinatorMessage = "Coordinator observed Wine running; Steam readiness unverified."
 +            } catch LocalEngineLaunchCoordinator.Failure.recoveryRequired {
@@ -843,14 +903,14 @@ diff --git a/app/Madeira/ContentView.swift b/app/Madeira/ContentView.swift
      /// verticalSizeClass: iPad is .regular in BOTH orientations, so the size-class
      /// test kept the portrait tooling (badges, buttons, log) on screen after
      /// rotating. On iPad the keyboard is excluded from the measurement, otherwise
-@@ -2645,5 +3454,5 @@
+@@ -2645,5 +3514,5 @@
          }
          // ml2021: Big Picture's batch exists only once written; the preflight checks the file.
 -        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch() {
 +        if entry.bigPicture == true, !LibraryEntry.writeBigPictureBatch(appID: entry.gameBridgeAppLaunchID) {
              library.error = "Big Picture needs Madeira Dock's Steam components (Settings › Steam) to start from."
              return
-@@ -2765,10 +3574,43 @@
+@@ -2765,10 +3634,43 @@
          MadeiraExtensionProbe.runIfRequested()   /* ml1310: env.MADEIRA_EXT_PROBE = 1 only */
  
          // Start a main thread heartbeat to diagnose hang
