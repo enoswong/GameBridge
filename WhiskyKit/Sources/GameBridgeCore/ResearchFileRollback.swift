@@ -126,15 +126,19 @@ public struct ResearchFileRollback: Sendable {
                 }
             }
             guard let name, Self.isSessionTemporaryName(name) else { continue }
-            var info = stat()
-            guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
-                  (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1 else { continue }
+            guard Self.isUnlinkedTemporary(directory: directory, name: name) else { continue }
             // unlinkat is relative to the opened directory and never follows a link.
             guard unlinkat(directory, name, 0) == 0 else { throw Failure.unsafePath }
             removed += 1
             if removed == 128 { break }
         }
         if removed > 0, fsync(directory) != 0 { throw Failure.unsafePath }
+    }
+
+    private static func isUnlinkedTemporary(directory: Int32, name: String) -> Bool {
+        var info = stat()
+        return fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 &&
+            (info.st_mode & S_IFMT) == S_IFREG && info.st_nlink == 1
     }
 
     private static func isSessionTemporaryName(_ name: String) -> Bool {
