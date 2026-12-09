@@ -87,8 +87,14 @@ public struct ResearchFileRollback: Sendable {
         }
         defer { _ = Darwin.close(fileDescriptor) }
         var info = stat()
-        guard fstat(fileDescriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
-              info.st_nlink == 1 else { throw Failure.unsafePath }
+        var current = stat()
+        // Match the Python rollback lock: a renamed inode must not protect a replacement path.
+        guard fstat(fileDescriptor, &info) == 0, lstat(lock.path, &current) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1,
+              (current.st_mode & S_IFMT) == S_IFREG, current.st_nlink == 1,
+              info.st_dev == current.st_dev, info.st_ino == current.st_ino else {
+            throw Failure.unsafePath
+        }
         guard flock(fileDescriptor, LOCK_EX | LOCK_NB) == 0 else {
             if errno == EWOULDBLOCK || errno == EAGAIN { throw Failure.concurrentWriter }
             throw Failure.lockUnavailable
