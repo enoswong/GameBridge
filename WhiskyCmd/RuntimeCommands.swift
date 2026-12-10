@@ -250,7 +250,8 @@ extension Whisky.Runtime {
             )
             try await coordinator.markStatus(.running, lease: lease)
             do {
-                try await executeSession(steamPath: steamPath, installed: installed, lease: lease, coordinator: coordinator)
+                try await executeSession(
+                    steamPath: steamPath, installed: installed, lease: lease, coordinator: coordinator)
                 try await coordinator.markStatus(lease.environment.status, lease: lease)
             } catch {
                 try? await coordinator.markStatus(.needsAttention, lease: lease)

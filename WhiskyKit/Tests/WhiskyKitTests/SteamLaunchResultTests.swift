@@ -33,7 +33,8 @@ final class SteamLaunchResultTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let path = "Steam/Steam.exe"
         let dumps = root.appending(path: "Steam/dumps")
-        try FileManager.default.createDirectory(at: dumps.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: dumps.deletingLastPathComponent(), withIntermediateDirectories: true)
         let before = SteamDumpSnapshot.capture(prefix: root, steamRelativePath: path)
         XCTAssertEqual(before.names, [])
         try FileManager.default.createDirectory(at: dumps, withIntermediateDirectories: false)
