@@ -184,10 +184,12 @@ public struct ResearchFileRollback: Sendable {
         for name in Self.names {
             guard let data = files[name] else { throw Failure.invalidJournal }
             let target = backup.appendingPathComponent(name)
-            try data.write(to: target, options: .atomic)
+            try durableWrite(data, to: target, replacing: false)
             guard hash(try read(target)) == record[name] else { throw Failure.corruptBackup }
         }
-        try JSONEncoder().encode(record).write(to: journal, options: .atomic)
+        try durableWrite(JSONEncoder().encode(record), to: journal, replacing: false)
+        // Persist the new .rollback directory entry in the fixture root as well.
+        try syncWriteDirectory(root)
         return record
     }
 
@@ -217,7 +219,7 @@ public struct ResearchFileRollback: Sendable {
         // Validate every backup and destination before writing either file.
         for name in Self.names {
             guard let data = checked.files[name] else { throw Failure.invalidJournal }
-            try data.write(to: root.appendingPathComponent(name), options: .atomic)
+            try durableWrite(data, to: root.appendingPathComponent(name), replacing: true)
         }
         guard try verifyLocked() else { throw Failure.baselineMismatch }
         return checked.record
@@ -235,6 +237,51 @@ public struct ResearchFileRollback: Sendable {
                   hash(try read(target)) == checked.record[name] else { return false }
         }
         return true
+    }
+}
+
+private extension ResearchFileRollback {
+    // Called only inside the existing rollback transaction. A failed post-rename sync
+    // leaves the published file intact and propagates the error to the caller.
+    private func durableWrite(_ data: Data, to target: URL, replacing: Bool) throws {
+        let parent = target.deletingLastPathComponent()
+        let directory = try openWriteDirectory(parent)
+        defer { _ = Darwin.close(directory) }
+        let temporary = ".gamebridge-rollback-write-" + UUID().uuidString + ".tmp"
+        let descriptor = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                                mode_t(0o600))
+        guard descriptor >= 0 else { throw Self.writeError() }
+        defer { _ = Darwin.close(descriptor) }
+        var published = false
+        defer {
+            if !published { _ = unlinkat(directory, temporary, 0) }
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        try handle.write(contentsOf: data)
+        guard fsync(descriptor) == 0 else { throw Self.writeError() }
+        let name = target.lastPathComponent
+        let result = replacing
+            ? renameat(directory, temporary, directory, name)
+            : renameatx_np(directory, temporary, directory, name, UInt32(RENAME_EXCL))
+        guard result == 0 else { throw Self.writeError() }
+        published = true
+        guard fsync(directory) == 0 else { throw Self.writeError() }
+    }
+
+    private func openWriteDirectory(_ parent: URL) throws -> Int32 {
+        let descriptor = Darwin.open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { throw Self.writeError() }
+        return descriptor
+    }
+
+    private func syncWriteDirectory(_ parent: URL) throws {
+        let descriptor = try openWriteDirectory(parent)
+        defer { _ = Darwin.close(descriptor) }
+        guard fsync(descriptor) == 0 else { throw Self.writeError() }
+    }
+
+    private static func writeError() -> NSError {
+        NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }
 }
 
