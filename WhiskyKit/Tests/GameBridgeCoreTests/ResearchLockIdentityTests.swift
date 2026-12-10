@@ -132,5 +132,48 @@ final class ResearchLockIdentityTests: XCTestCase {
         }
         XCTAssertEqual(Array(try snapshot(root).dropFirst(2)), Array(before.dropFirst(2)))
     }
+
+    // Exit 73 is reserved for the actual Rollback ConcurrentWriterError, not other failures.
+    private func runPythonRestore(script: URL, root: URL) throws -> Int32 {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        child.arguments = ["-B", "-c", """
+            import pathlib, sys
+            sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
+            from fex_file_rollback import Rollback, ConcurrentWriterError
+            rollback = Rollback(pathlib.Path(sys.argv[2]))
+            try:
+                rollback.restore()
+                rollback.verify()
+            except ConcurrentWriterError:
+                sys.exit(73)
+            """, script.path, root.path]
+        try child.run()
+        child.waitUntilExit()
+        XCTAssertEqual(child.terminationReason, .exit)
+        return child.terminationStatus
+    }
+
+    func testSwiftRollbackLockBlocksRealPythonUntilRelease() throws {
+        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/python3") else {
+            throw XCTSkip("/usr/bin/python3 unavailable")
+        }
+        let script = try pythonRollbackScript()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let rollback = try seed(root)
+        let before = try snapshot(root)
+        XCTAssertFalse(try rollback.verify())
+        try rollback.withExclusiveLock {
+            XCTAssertEqual(try runPythonRestore(script: script, root: root), 73)
+            XCTAssertEqual(try snapshot(root), before)
+        }
+        XCTAssertEqual(try runPythonRestore(script: script, root: root), 0)
+        XCTAssertTrue(try rollback.verify())
+        for name in names {
+            XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(name)), Data(name.utf8))
+        }
+        XCTAssertEqual(Array(try snapshot(root).dropFirst(2)), Array(before.dropFirst(2)))
+    }
     #endif
 }
