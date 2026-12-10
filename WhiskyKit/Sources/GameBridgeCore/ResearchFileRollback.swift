@@ -46,7 +46,7 @@ public struct ResearchFileRollback: Sendable {
         do {
             return try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
         } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
-            error.code == NSFileNoSuchFileError {
+            (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError) {
             return nil
         }
     }
