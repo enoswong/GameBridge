@@ -55,7 +55,7 @@ struct SetupView: View {
     @State var libraryEnvironment: String?
     @State var lastLaunch: (environment: String, appID: UInt32?)?
     @State var failedLaunchEnvironment: String?
-    @State var lastSteamResults: [String: SteamLaunchResult] = [:]
+    @State var steamDiagnostics: [String: SteamFailureDiagnostic] = [:]
 
     var selection: RuntimeEnvironment? { environments.first { $0.id == selectedEnvironment } }
 
@@ -157,8 +157,8 @@ struct SetupView: View {
                     Task { await run(["recover", "--environment", selected.id]) }
                 }
             case .created, .initializing, .needsAttention:
-                if let result = lastSteamResults[selected.id], result.failed {
-                    steamFailureDetails(result)
+                if let diagnostic = steamDiagnostics[selected.id] {
+                    steamFailureDetails(diagnostic)
                 } else {
                     Text("上次的 Steam 設定或啟動未完成。").foregroundStyle(.secondary)
                 }

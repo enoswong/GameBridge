@@ -14,11 +14,7 @@ extension SetupView {
             environments = try await coordinator.environments()
             await RunningEnvironmentRecovery.shared.schedule(root: GameBridgePaths.dataRoot, environments: environments)
             archived = try await coordinator.archivedEnvironments()
-            var results: [String: SteamLaunchResult] = [:]
-            for environment in environments where environment.status == .needsAttention {
-                results[environment.id] = try? await coordinator.lastSteamLaunch(id: environment.id)
-            }
-            lastSteamResults = results
+            steamDiagnostics = await failureDiagnostics(coordinator: coordinator, environments: environments)
             if !engines.contains(where: { $0.manifest.id == selectedEngine }) {
                 selectedEngine = engines.first?.manifest.id ?? "" }
             if selection == nil {
@@ -45,20 +41,45 @@ extension SetupView {
         }
     }
 
-    @ViewBuilder func steamFailureDetails(_ result: SteamLaunchResult) -> some View {
-        Text("上次 Steam 結束：退出碼 \(result.exitStatus)")
-            .foregroundStyle(.secondary)
-        Text(result.endedAt.formatted()).font(.caption)
-        Text("Session: " + result.sessionID.uuidString).font(.caption).textSelection(.enabled)
-        if !result.dumpScanComplete {
-            Text("未能完整比較 Steam dump，原因尚未確認。").font(.caption)
-        } else if result.newDumpNames.isEmpty {
-            Text("本次未發現新增 assert／crash dump。").font(.caption)
+    private func failureDiagnostics(
+        coordinator: EnvironmentCoordinator, environments: [RuntimeEnvironment]
+    ) async -> [String: SteamFailureDiagnostic] {
+        var diagnostics: [String: SteamFailureDiagnostic] = [:]
+        for environment in environments where environment.status == .needsAttention {
+            guard let path = environment.steamRelativePath else { continue }
+            let result = try? await coordinator.lastSteamLaunch(id: environment.id)
+            diagnostics[environment.id] = await Task.detached(priority: .utility) {
+                SteamFailureDiagnostic.inspect(prefix: environment.prefix, steamRelativePath: path, result: result)
+            }.value
+        }
+        return diagnostics
+    }
+
+    @ViewBuilder func steamFailureDetails(_ diagnostic: SteamFailureDiagnostic) -> some View {
+        if let result = diagnostic.result {
+            Text("上次記錄的 Steam 退出碼：\(result.exitStatus)").foregroundStyle(.secondary)
+            Text(result.endedAt.formatted()).font(.caption)
+            Text("Session: " + result.sessionID.uuidString).font(.caption).textSelection(.enabled)
         } else {
-            Text("本次新增 Steam dump（內容尚未解析）：").font(.caption)
-            ForEach(result.newDumpNames, id: \.self) { name in
-                Text(name).font(.caption).textSelection(.enabled)
+            Text("退出碼：未有記錄").foregroundStyle(.secondary)
+        }
+        if !diagnostic.scanComplete {
+            Text("未能完整讀取或比較 Steam dump。").font(.caption)
+        }
+        if diagnostic.dumps.isEmpty {
+            Text("未有可列出的 assert／crash dump。").font(.caption)
+        } else {
+            Text(diagnostic.result == nil ? "現有 dump（未能確認屬於邊次 session）：" : "記錄中的本次新增 dump：")
+                .font(.caption)
+            ForEach(diagnostic.dumps) { dump in
+                Text(dump.name).font(.caption).textSelection(.enabled)
+                if let assertion = dump.assertion {
+                    Text(assertion).font(.caption).textSelection(.enabled)
+                }
             }
+        }
+        if diagnostic.truncated {
+            Text("只顯示首 16 個 dump。").font(.caption)
         }
     }
 
