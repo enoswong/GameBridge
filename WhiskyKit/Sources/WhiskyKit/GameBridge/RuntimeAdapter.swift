@@ -134,18 +134,13 @@ public enum RuntimeAdapter {
         let windows = SteamWindowSummaryStore()
         let before = SteamDumpSnapshot.capture(prefix: environment.prefix, steamRelativePath: steamPath)
         control(RunnerControlEvent(sessionID: sessionID, kind: "prepared", processID: nil, exitStatus: nil))
-        let status = try await session(
-            engine: engine, lease: lease, arguments: command.launchArguments(virtualDesktop: virtualDesktop),
-                                      sessionID: sessionID, traceWindowProcess: traceWindowProcess, control: control,
-                                          log: log, windows: windows)
-        let after = SteamDumpSnapshot.capture(prefix: environment.prefix, steamRelativePath: steamPath)
-        let result = await before.result(sessionID: sessionID, exitStatus: status, endedAt: Date(), after: after,
-                                         windowObservation: windows.summary)
-        log("[GameBridge] Steam session \(sessionID) exited with status \(status).\n")
-        for name in result.newDumpNames { log("[GameBridge] New Steam dump: " + name + "\n") }
-        if !result.dumpScanComplete { log("[GameBridge] Steam dump comparison unavailable.\n") }
-        try await recordResult(result)
-        guard status == 0 else { throw RuntimeError.io("Windows Steam exited with status \(status)") }
+        try await SteamLaunchCompletion.run(sessionID: sessionID, environment: environment, steamPath: steamPath,
+                                            before: before, windows: windows, recordResult: recordResult, log: log) {
+            try await session(
+                engine: engine, lease: lease, arguments: command.launchArguments(virtualDesktop: virtualDesktop),
+                              sessionID: sessionID, traceWindowProcess: traceWindowProcess, control: control,
+                              log: log, windows: windows)
+        }
     }
 
     public static func runSteamInstaller(engine: InstalledEngine, lease: EnvironmentLease, installer: URL,
@@ -268,8 +263,9 @@ public enum RuntimeAdapter {
             case .message(let text), .error(let text): log(text)
             case .terminated(let child):
                 windowObserver?.cancel()
-                if let summary = await windowObserver?.value { await windows?.save(summary) }
+                let summary = await windowObserver?.value ?? SteamWindowSummary()
                 status = child.terminationStatus
+                await windows?.saveTermination(status: child.terminationStatus, summary: summary)
             }
         }
         return status ?? -1

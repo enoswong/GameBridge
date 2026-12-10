@@ -28,6 +28,14 @@ public struct SteamWindowSummary: Codable, Equatable, Sendable {
 
 // A launch-local mailbox; written only after joining the observation task.
 actor SteamWindowSummaryStore {
-    private(set) var summary = SteamWindowSummary()
-    func save(_ value: SteamWindowSummary) { summary = value }
+    struct Termination: Sendable {
+        let status: Int32
+        let endedAt: Date
+        let summary: SteamWindowSummary
+    }
+
+    private(set) var termination: Termination?
+    func saveTermination(status: Int32, summary: SteamWindowSummary, endedAt: Date = Date()) {
+        termination = Termination(status: status, endedAt: endedAt, summary: summary)
+    }
 }
