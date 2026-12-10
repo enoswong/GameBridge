@@ -767,5 +767,84 @@ class RollbackTests(unittest.TestCase):
                     self.assertEqual((root / name).read_bytes(), name.encode())
 
 
+    def test_restore_and_verify_reject_nonregular_journal_without_opening(self):
+        for kind in ("directory", "fifo", "socket", "symlink", "dangling symlink", "missing"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory(dir="/tmp") as folder:
+                root = Path(folder)
+                self.seed(root)
+                backup = root / ".rollback"
+                journal = backup / "journal.json"
+                journal_bytes = journal.read_bytes()
+                journal.unlink()
+                alias = root / "journal-alias"
+                alias.write_bytes(journal_bytes)
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as endpoint:
+                    if kind == "directory":
+                        journal.mkdir()
+                        (journal / "sentinel").write_bytes(b"keep")
+                    elif kind == "fifo":
+                        os.mkfifo(journal)
+                    elif kind == "socket":
+                        endpoint.bind(str(journal))
+                    elif kind == "symlink":
+                        journal.symlink_to(alias)
+                    elif kind == "dangling symlink":
+                        journal.symlink_to(root / "missing")
+                    before = None if kind == "missing" else journal.lstat()
+                    for name in FILES:
+                        (root / name).write_bytes(b"changed-" + name.encode())
+                    paths = [root / name for name in FILES] + [backup / name for name in FILES]
+                    snapshot = {path: (path.read_bytes(), path.stat().st_ino) for path in paths}
+                    orphans = []
+                    for parent in (root, backup):
+                        orphan = parent / (rollback_module.WRITE_PREFIX + str(uuid.uuid4()) + ".tmp")
+                        orphan.write_bytes(b"keep orphan")
+                        orphans.append(orphan)
+                    message = ("linked journal" if "symlink" in kind
+                               else "expected regular journal")
+                    # The existing subprocess helper has a 10-second timeout.
+                    # A blocked FIFO fails the test rather than hanging the suite.
+                    for operation in ("restore", "verify"):
+                        with self.subTest(operation=operation):
+                            result = self.invoke(root, operation)
+                            self.assertNotEqual(result.returncode, 0)
+                            if kind == "missing":
+                                self.assertIn("FileNotFoundError", result.stderr)
+                            else:
+                                self.assertIn("ValueError: " + message, result.stderr)
+                            self.assertEqual({path: (path.read_bytes(), path.stat().st_ino)
+                                              for path in paths}, snapshot)
+                            for orphan in orphans:
+                                self.assertEqual(orphan.read_bytes(), b"keep orphan")
+                            if before is None:
+                                self.assertFalse(journal.exists())
+                            else:
+                                after = journal.lstat()
+                                self.assertEqual((after.st_dev, after.st_ino, after.st_mode),
+                                                 (before.st_dev, before.st_ino, before.st_mode))
+                    if kind == "directory":
+                        self.assertEqual((journal / "sentinel").read_bytes(), b"keep")
+                    self.assertEqual(alias.read_bytes(), journal_bytes)
+
+    def test_restore_and_verify_accept_hardlinked_regular_journal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            expected = self.seed(root)
+            journal = root / ".rollback" / "journal.json"
+            alias = root / "journal-alias"
+            os.link(journal, alias)
+            before = journal.read_bytes()
+            self.assertEqual(journal.stat().st_nlink, 2)
+            self.assertEqual(Rollback(root).verify(), expected)
+            for name in FILES:
+                (root / name).write_bytes(b"changed")
+            self.assertEqual(Rollback(root).restore(), expected)
+            self.assertEqual(Rollback(root).verify(), expected)
+            self.assertEqual(journal.read_bytes(), before)
+            self.assertEqual(alias.read_bytes(), before)
+            self.assertEqual(journal.stat().st_ino, alias.stat().st_ino)
+            self.assertEqual(journal.stat().st_nlink, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

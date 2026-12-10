@@ -229,6 +229,19 @@ def _clean_restore_temporaries(root):
         os.close(parent)
 
 
+def _read_backup_journal(backup):
+    # Caller holds the fixture lock. Never open a non-regular journal (including FIFOs).
+    if backup.is_symlink():
+        raise ValueError("linked journal")
+    journal = backup / "journal.json"
+    info = journal.lstat()
+    if stat.S_ISLNK(info.st_mode):
+        raise ValueError("linked journal")
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("expected regular journal")
+    return json.loads(journal.read_text())
+
+
 class Rollback:
     """Caller must stop the engine and exclude writers that ignore the shared lock."""
     def __init__(self, root):
@@ -355,10 +368,7 @@ class Rollback:
             return self._restore_locked()
 
     def _restore_locked(self):
-        journal = self.backup / "journal.json"
-        if self.backup.is_symlink() or journal.is_symlink():
-            raise ValueError("linked journal")
-        record = json.loads(journal.read_text())
+        record = _read_backup_journal(self.backup)
         if set(record) != set(FILES):
             raise ValueError("invalid journal")
         _validate_backup_dlls(self.backup)
@@ -386,10 +396,7 @@ class Rollback:
 
     def verify(self):
         with self._exclusive_lock():
-            journal = self.backup / "journal.json"
-            if self.backup.is_symlink() or journal.is_symlink():
-                raise ValueError("linked journal")
-            record = json.loads(journal.read_text())
+            record = _read_backup_journal(self.backup)
             if set(record) != set(FILES):
                 raise ValueError("invalid journal")
             _validate_backup_dlls(self.backup)
