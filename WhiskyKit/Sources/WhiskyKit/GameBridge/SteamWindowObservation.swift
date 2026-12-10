@@ -66,6 +66,24 @@ enum SteamWindowObservation {
         #endif
     }
 
+    static func observeSteamWindows(
+        process: Process, sessionID: UUID, control: @escaping @Sendable (RunnerControlEvent) -> Void
+    ) -> Task<Void, Never> {
+        Task.detached(priority: .utility) {
+            var previous: SteamWindowVisibility?
+            while !Task.isCancelled, process.isRunning {
+                let visibility = observe(clientPID: process.processIdentifier)
+                guard !Task.isCancelled, process.isRunning else { break }
+                if visibility != previous {
+                    control(RunnerControlEvent(sessionID: sessionID, kind: visibility.eventKind,
+                                               processID: process.processIdentifier, exitStatus: nil))
+                    previous = visibility
+                }
+                do { try await Task.sleep(for: .seconds(3)) } catch { break }
+            }
+        }
+    }
+
     #if os(macOS)
     // Scope to the actual launched Wine PID and its current descendants, not global owner names.
     // A reparented process cannot be reliably attributed by this observation.
