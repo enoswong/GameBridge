@@ -55,6 +55,7 @@ struct SetupView: View {
     @State var libraryEnvironment: String?
     @State var lastLaunch: (environment: String, appID: UInt32?)?
     @State var failedLaunchEnvironment: String?
+    @State var lastSteamResults: [String: SteamLaunchResult] = [:]
 
     var selection: RuntimeEnvironment? { environments.first { $0.id == selectedEnvironment } }
 
@@ -150,13 +151,17 @@ struct SetupView: View {
             case .ready:
                 steamReadyControls(for: selected)
             case .running:
-                Text("環境記錄為執行中，正確認 Steam／Wine 是否已結束。確認閒置後會自動恢復。")
+                Text("環境記錄為執行中；Steam 視窗尚未驗證。確認閒置後會自動恢復。")
                     .foregroundStyle(.secondary)
                 Button("Steam 已關閉？檢查並恢復") {
                     Task { await run(["recover", "--environment", selected.id]) }
                 }
             case .created, .initializing, .needsAttention:
-                Text("上次的 Steam 設定或啟動未完成。").foregroundStyle(.secondary)
+                if let result = lastSteamResults[selected.id], result.failed {
+                    steamFailureDetails(result)
+                } else {
+                    Text("上次的 Steam 設定或啟動未完成。").foregroundStyle(.secondary)
+                }
                 retryButton(for: selected)
             }
         } else if BootstrapPayload.bundledDirectory() != nil {

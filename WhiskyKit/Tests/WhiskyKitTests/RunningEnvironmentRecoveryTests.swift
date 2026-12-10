@@ -118,6 +118,31 @@ final class RunningEnvironmentRecoveryTests: XCTestCase {
         XCTAssertEqual(persisted.status, .running)
     }
 
+    func testNeedsAttentionExplicitRecoveryRequiresIdleAndAllowsRetry() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let coordinator = try EnvironmentCoordinator(root: root)
+        let record = try await running(coordinator)
+        var owner: EnvironmentLease? = try await coordinator.recoveryLease(id: record.id)
+        try await coordinator.markStatus(.needsAttention, lease: XCTUnwrap(owner))
+        owner = nil
+        do {
+            _ = try await coordinator.recoverEnvironment(id: record.id) { _ in
+                throw RuntimeError.io("idle not confirmed")
+            }
+            XCTFail("Unconfirmed environment recovered")
+        } catch { XCTAssertEqual(error as? RuntimeError, .io("idle not confirmed")) }
+        let failed = try await coordinator.environment(id: record.id)
+        XCTAssertEqual(failed.status, .needsAttention)
+        let recovered = try await coordinator.recoverEnvironment(id: record.id) { _ in
+            // Exercise the same explicit recovery method used by WhiskyCmd.
+        }
+        XCTAssertEqual(recovered.status, .ready)
+        let launch = try await coordinator.lease(id: record.id)
+        XCTAssertEqual(launch.environment.status, .ready)
+        withExtendedLifetime(launch) {}
+    }
+
     func testRefreshDoesNotRecoverOtherStates() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

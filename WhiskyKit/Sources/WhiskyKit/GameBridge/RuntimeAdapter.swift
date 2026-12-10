@@ -109,7 +109,9 @@ public enum RuntimeAdapter {
                               virtualDesktop: Bool = false,
                               traceWindowProcess: String? = nil,
                               control: @escaping @Sendable (RunnerControlEvent) -> Void,
-                              log: @escaping @Sendable (String) -> Void) async throws {
+                              log: @escaping @Sendable (String) -> Void,
+                              recordResult: @escaping @Sendable (SteamLaunchResult) async throws -> Void = { _ in }
+    ) async throws {
         _ = try debugChannels(dxmt: engine.manifest.backends == [.dxmt], traceProcess: traceWindowProcess)
         defer { withExtendedLifetime(lease) {} }
         let environment = lease.environment
@@ -129,11 +131,18 @@ public enum RuntimeAdapter {
             )
         }
         let sessionID = UUID()
+        let before = SteamDumpSnapshot.capture(prefix: environment.prefix, steamRelativePath: steamPath)
         control(RunnerControlEvent(sessionID: sessionID, kind: "prepared", processID: nil, exitStatus: nil))
         let status = try await session(
             engine: engine, lease: lease, arguments: command.launchArguments(virtualDesktop: virtualDesktop),
                                       sessionID: sessionID, traceWindowProcess: traceWindowProcess, control: control,
                                           log: log)
+        let after = SteamDumpSnapshot.capture(prefix: environment.prefix, steamRelativePath: steamPath)
+        let result = before.result(sessionID: sessionID, exitStatus: status, endedAt: Date(), after: after)
+        log("[GameBridge] Steam session \(sessionID) exited with status \(status).\n")
+        for name in result.newDumpNames { log("[GameBridge] New Steam dump: " + name + "\n") }
+        if !result.dumpScanComplete { log("[GameBridge] Steam dump comparison unavailable.\n") }
+        try await recordResult(result)
         guard status == 0 else { throw RuntimeError.io("Windows Steam exited with status \(status)") }
     }
 

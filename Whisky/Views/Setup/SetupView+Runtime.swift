@@ -14,6 +14,11 @@ extension SetupView {
             environments = try await coordinator.environments()
             await RunningEnvironmentRecovery.shared.schedule(root: GameBridgePaths.dataRoot, environments: environments)
             archived = try await coordinator.archivedEnvironments()
+            var results: [String: SteamLaunchResult] = [:]
+            for environment in environments where environment.status == .needsAttention {
+                results[environment.id] = try? await coordinator.lastSteamLaunch(id: environment.id)
+            }
+            lastSteamResults = results
             if !engines.contains(where: { $0.manifest.id == selectedEngine }) {
                 selectedEngine = engines.first?.manifest.id ?? "" }
             if selection == nil {
@@ -37,6 +42,23 @@ extension SetupView {
         } catch {
             loadFailed = true
             message = "未能讀取 Steam 設定，請重試。"
+        }
+    }
+
+    @ViewBuilder func steamFailureDetails(_ result: SteamLaunchResult) -> some View {
+        Text("上次 Steam 結束：退出碼 \(result.exitStatus)")
+            .foregroundStyle(.secondary)
+        Text(result.endedAt.formatted()).font(.caption)
+        Text("Session: " + result.sessionID.uuidString).font(.caption).textSelection(.enabled)
+        if !result.dumpScanComplete {
+            Text("未能完整比較 Steam dump，原因尚未確認。").font(.caption)
+        } else if result.newDumpNames.isEmpty {
+            Text("本次未發現新增 assert／crash dump。").font(.caption)
+        } else {
+            Text("本次新增 Steam dump（內容尚未解析）：").font(.caption)
+            ForEach(result.newDumpNames, id: \.self) { name in
+                Text(name).font(.caption).textSelection(.enabled)
+            }
         }
     }
 
@@ -148,9 +170,14 @@ extension SetupView {
     @MainActor private func receiveLaunchEvent(_ event: RunnerControlEvent, operation: UUID) async {
         guard operationID == operation else { return }
         if event.kind == "clientStarted" {
+            message = "Steam 程序已建立，尚未確認可見視窗。"
             // The helper keeps its lease until Steam and Wine exit.
             await refresh()
             if operationID == operation { busy = false }
+            return
+        }
+        if event.kind == "clientExited", let status = event.exitStatus {
+            message = "Steam 程序已退出（退出碼 \(status)），正在確認 Wine 閒置。"
             return
         }
         if event.kind == "postSteamMaintenance" { busy = true }

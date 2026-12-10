@@ -205,16 +205,12 @@ extension Whisky.Runtime {
         @Option var environment: String
         func run() async throws {
             let coordinator = try options.coordinator()
-            let lease = try await coordinator.recoveryLease(id: environment)
-            defer { withExtendedLifetime(lease) {} }
-            let installed = try await options.store().engine(id: lease.environment.binding.engineID)
-            try await RuntimeAdapter.confirmIdle(engine: installed, lease: lease)
-            if let path = lease.environment.steamRelativePath {
-                try await coordinator.attachSteam(relativePath: path, lease: lease)
-            } else {
-                try await coordinator.markStatus(.created, lease: lease)
+            let store = try options.store()
+            let recovered = try await coordinator.recoverEnvironment(id: environment) { lease in
+                let installed = try await store.engine(id: lease.environment.binding.engineID)
+                try await RuntimeAdapter.confirmIdle(engine: installed, lease: lease)
             }
-            try Whisky.Runtime.emit(await coordinator.environment(id: environment))
+            try Whisky.Runtime.emit(recovered)
         }
     }
     struct AttachSteam: AsyncParsableCommand {
@@ -254,7 +250,7 @@ extension Whisky.Runtime {
             )
             try await coordinator.markStatus(.running, lease: lease)
             do {
-                try await executeSession(steamPath: steamPath, installed: installed, lease: lease)
+                try await executeSession(steamPath: steamPath, installed: installed, lease: lease, coordinator: coordinator)
                 try await coordinator.markStatus(lease.environment.status, lease: lease)
             } catch {
                 try? await coordinator.markStatus(.needsAttention, lease: lease)
@@ -263,7 +259,7 @@ extension Whisky.Runtime {
         }
 
         private func executeSession(
-            steamPath: String, installed: InstalledEngine, lease: EnvironmentLease
+            steamPath: String, installed: InstalledEngine, lease: EnvironmentLease, coordinator: EnvironmentCoordinator
         ) async throws {
             let repair = GameFileRepair(
                 engine: installed, lease: lease, root: URL(fileURLWithPath: options.root), log: Self.log
@@ -282,7 +278,10 @@ extension Whisky.Runtime {
                 request: request, engine: installed, lease: lease, virtualDesktop: virtualDesktop,
                 traceWindowProcess: traceWindowProcess,
                 control: { event in try? Whisky.Runtime.emit(event) },
-                log: Self.log
+                log: Self.log,
+                recordResult: { result in
+                    try await coordinator.recordSteamLaunch(result, lease: lease)
+                }
             )
             if let observer {
                 observer.cancel()

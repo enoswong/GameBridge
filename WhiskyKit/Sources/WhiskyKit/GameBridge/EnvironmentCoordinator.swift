@@ -212,6 +212,34 @@ public actor EnvironmentCoordinator {
         // until separately registered; no implicit Wine dosdevices symlink is followed.
         return EnvironmentLease(environment: environment, locks: [lock])
     }
+    public func lastSteamLaunch(id: String) throws -> SteamLaunchResult? {
+        _ = try environment(id: id)
+        return try registry.get(SteamLaunchResult.self, key: "steam-launch:" + id)
+    }
+
+    public func recordSteamLaunch(_ result: SteamLaunchResult, lease: EnvironmentLease) throws {
+        defer { withExtendedLifetime(lease) {} }
+        let record = try environment(id: lease.environment.id)
+        guard record.status == .running else { throw RuntimeError.environmentBusy }
+        try registry.put(result, key: "steam-launch:" + record.id)
+    }
+
+    /// Shared explicit recovery path; no state change until the idle check succeeds.
+    public func recoverEnvironment(
+        id: String, confirmIdle: @Sendable (EnvironmentLease) async throws -> Void
+    ) async throws -> RuntimeEnvironment {
+        let lease = try recoveryLease(id: id)
+        defer { withExtendedLifetime(lease) {} }
+        try await confirmIdle(lease)
+        try Task.checkCancellation()
+        if let path = lease.environment.steamRelativePath {
+            try attachSteam(relativePath: path, lease: lease)
+        } else {
+            try markStatus(.created, lease: lease)
+        }
+        return try environment(id: id)
+    }
+
     public func markStatus(_ status: EnvironmentStatus, lease: EnvironmentLease) throws {
         var record = try environment(id: lease.environment.id)
         record.status = status
