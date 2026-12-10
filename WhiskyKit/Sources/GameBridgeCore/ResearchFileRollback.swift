@@ -168,6 +168,7 @@ public struct ResearchFileRollback: Sendable {
     private func prepareLocked() throws -> [String: String] {
         try validateRoot()
         try cleanRollbackWriteTemporariesLocked()
+        try ResearchRollbackPrepareStaging.cleanOld(in: root)
         let modes = try dllModes(in: root)
         var record: [String: String] = [:]
         var files: [String: Data] = [:]
@@ -177,17 +178,19 @@ public struct ResearchFileRollback: Sendable {
             files[name] = data
         }
         guard try kind(backup) == nil else { throw Failure.unsafePath }
-        try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        for name in Self.names {
-            guard let data = files[name], let mode = modes[name] else { throw Failure.invalidJournal }
-            let target = backup.appendingPathComponent(name)
-            try durableWrite(data, to: target, replacing: false, mode: mode)
-            guard hash(try read(target)) == record[name] else { throw Failure.corruptBackup }
+        try ResearchRollbackPrepareStaging.publish(in: root) { stage in
+            for name in Self.names {
+                guard let data = files[name], let mode = modes[name] else { throw Failure.invalidJournal }
+                let target = stage.appendingPathComponent(name)
+                try durableWrite(data, to: target, replacing: false, mode: mode)
+                guard hash(try read(target)) == record[name] else { throw Failure.corruptBackup }
+            }
+            let marker = stage.appendingPathComponent("journal.json")
+            try durableWrite(JSONEncoder().encode(record), to: marker, replacing: false)
+            guard try JSONDecoder().decode([String: String].self, from: read(marker)) == record else {
+                throw Failure.invalidJournal
+            }
         }
-        try durableWrite(JSONEncoder().encode(record), to: journal, replacing: false)
-        // Persist the new .rollback directory entry in the fixture root as well.
-        try syncWriteDirectory(root)
         return record
     }
 
@@ -315,12 +318,6 @@ private extension ResearchFileRollback {
         let descriptor = Darwin.open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else { throw Self.writeError() }
         return descriptor
-    }
-
-    private func syncWriteDirectory(_ parent: URL) throws {
-        let descriptor = try openWriteDirectory(parent)
-        defer { _ = Darwin.close(descriptor) }
-        guard fsync(descriptor) == 0 else { throw Self.writeError() }
     }
 
     private static func writeError() -> NSError {

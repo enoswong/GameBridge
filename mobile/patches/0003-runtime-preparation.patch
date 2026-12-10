@@ -66,7 +66,7 @@ diff --git a/app/Madeira/VCRedist.swift b/app/Madeira/VCRedist.swift
 diff --git a/app/Madeira.xcodeproj/project.pbxproj b/app/Madeira.xcodeproj/project.pbxproj
 --- a/app/Madeira.xcodeproj/project.pbxproj
 +++ b/app/Madeira.xcodeproj/project.pbxproj
-@@ -84,6 +84,17 @@
+@@ -84,6 +84,18 @@
  		A100060D /* SwiftSteam/Library/SteamLibraryFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200060D /* SteamLibraryFetcher.swift */; };
  		A1000522 /* SteamKeyValues.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000522 /* SteamKeyValues.swift */; };
  		A1000523 /* SteamRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000523 /* SteamRuntime.swift */; };
@@ -80,18 +80,19 @@ diff --git a/app/Madeira.xcodeproj/project.pbxproj b/app/Madeira.xcodeproj/proje
 +		AB010009 /* LocalEngineSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB020009 /* LocalEngineSelection.swift */; };
 +		AB010010 /* LocalEngineSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB020010 /* LocalEngineSession.swift */; };
 +		AB010011 /* ResearchFileRollback.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB020011 /* ResearchFileRollback.swift */; };
++		AB010013 /* ResearchRollbackPrepareStaging.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB020013 /* ResearchRollbackPrepareStaging.swift */; };
 +		AB010012 /* GameBridgeContentRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB020012 /* GameBridgeContentRuntime.swift */; };
  		A1000524 /* DockInstallers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000524 /* DockInstallers.swift */; };
  		A1000542 /* DockStartProgram.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000542 /* DockStartProgram.swift */; };
  		A1000913 /* DockReset.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000913 /* DockReset.swift */; };
-@@ -116,5 +127,6 @@
+@@ -116,5 +128,6 @@
  		A1000021 /* libwineserver.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000020 /* libwineserver.a */; };
  		A1000022 /* nls in Resources */ = {isa = PBXBuildFile; fileRef = A2000021 /* nls */; };
  		A10009A1 /* fonts-ja in Resources */ = {isa = PBXBuildFile; fileRef = A20009A1 /* fonts-ja */; };
 +		AB010006 /* gamebridge-probes in Resources */ = {isa = PBXBuildFile; fileRef = AB020006 /* gamebridge-probes */; };
  		A1000030 /* WineProcessBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = A2000030 /* WineProcessBridge.m */; };
  		A1000031 /* libntdll_unix.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A2000032 /* libntdll_unix.a */; };
-@@ -367,6 +379,17 @@
+@@ -367,6 +380,18 @@
  		A200060D /* SteamLibraryFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SwiftSteam/Library/SteamLibraryFetcher.swift"; sourceTree = "<group>"; };
  		A2000522 /* SteamKeyValues.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SteamKeyValues.swift"; sourceTree = "<group>"; };
  		A2000523 /* SteamRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SteamRuntime.swift"; sourceTree = "<group>"; };
@@ -105,18 +106,19 @@ diff --git a/app/Madeira.xcodeproj/project.pbxproj b/app/Madeira.xcodeproj/proje
 +		AB020009 /* LocalEngineSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalEngineSelection.swift"; sourceTree = "<group>"; };
 +		AB020010 /* LocalEngineSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalEngineSession.swift"; sourceTree = "<group>"; };
 +		AB020011 /* ResearchFileRollback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ResearchFileRollback.swift"; sourceTree = "<group>"; };
++		AB020013 /* ResearchRollbackPrepareStaging.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ResearchRollbackPrepareStaging.swift"; sourceTree = "<group>"; };
 +		AB020012 /* GameBridgeContentRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GameBridgeContentRuntime.swift"; sourceTree = "<group>"; };
  		A2000524 /* DockInstallers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DockInstallers.swift"; sourceTree = "<group>"; };
  		A2000542 /* DockStartProgram.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DockStartProgram.swift"; sourceTree = "<group>"; };
  		A2000913 /* DockReset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockReset.swift; sourceTree = "<group>"; };
-@@ -406,5 +429,6 @@
+@@ -406,5 +431,6 @@
  		A2000020 /* libwineserver.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libwineserver.a; sourceTree = "<group>"; };
  		A2000021 /* nls */ = {isa = PBXFileReference; lastKnownFileType = folder; path = nls; sourceTree = "<group>"; };
  		A20009A1 /* fonts-ja */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "fonts-ja"; sourceTree = "<group>"; };
 +		AB020006 /* gamebridge-probes */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "gamebridge-probes"; sourceTree = "<group>"; };
  		A2000030 /* WineProcessBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WineProcessBridge.m; sourceTree = "<group>"; };
  		A2000031 /* WineProcessBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WineProcessBridge.h; sourceTree = "<group>"; };
-@@ -695,6 +719,17 @@
+@@ -695,6 +721,18 @@
  				A200060D /* SteamLibraryFetcher.swift */,
  				A2000522 /* SteamKeyValues.swift */,
  				A2000523 /* SteamRuntime.swift */,
@@ -130,25 +132,26 @@ diff --git a/app/Madeira.xcodeproj/project.pbxproj b/app/Madeira.xcodeproj/proje
 +				AB020009 /* LocalEngineSelection.swift */,
 +				AB020010 /* LocalEngineSession.swift */,
 +				AB020011 /* ResearchFileRollback.swift */,
++				AB020013 /* ResearchRollbackPrepareStaging.swift */,
 +				AB020012 /* GameBridgeContentRuntime.swift */,
  				A2000524 /* DockInstallers.swift */,
  				A2000542 /* DockStartProgram.swift */,
  				A2000913 /* DockReset.swift */,
-@@ -779,5 +814,6 @@
+@@ -779,5 +817,6 @@
  				B2000051 /* Madeira JIT.shortcut */,
  				A2000021 /* nls */,
  				A20009A1 /* fonts-ja */,
 +				AB020006 /* gamebridge-probes */,
  				A2000033 /* aarch64-windows */,
  				A20000F1 /* legal */,
-@@ -1000,5 +1036,6 @@
+@@ -1000,5 +1039,6 @@
  			files = (
  				A1000022 /* nls in Resources */,
  				A10009A1 /* fonts-ja in Resources */,
 +				AB010006 /* gamebridge-probes in Resources */,
  				A1000032 /* aarch64-windows in Resources */,
  				A10000F1 /* legal in Resources */,
-@@ -1160,6 +1197,17 @@
+@@ -1160,6 +1200,18 @@
  				A100060D /* SwiftSteam/Library/SteamLibraryFetcher.swift in Sources */,
  				A1000522 /* SteamKeyValues.swift in Sources */,
  				A1000523 /* SteamRuntime.swift in Sources */,
@@ -162,6 +165,7 @@ diff --git a/app/Madeira.xcodeproj/project.pbxproj b/app/Madeira.xcodeproj/proje
 +				AB010009 /* LocalEngineSelection.swift in Sources */,
 +				AB010010 /* LocalEngineSession.swift in Sources */,
 +				AB010011 /* ResearchFileRollback.swift in Sources */,
++				AB010013 /* ResearchRollbackPrepareStaging.swift in Sources */,
 +				AB010012 /* GameBridgeContentRuntime.swift in Sources */,
  				A1000524 /* DockInstallers.swift in Sources */,
  				A1000542 /* DockStartProgram.swift in Sources */,
@@ -1307,7 +1311,7 @@ diff --git a/app/Madeira/ResearchFileRollback.swift b/app/Madeira/ResearchFileRo
 new file mode 100644
 --- /dev/null
 +++ b/app/Madeira/ResearchFileRollback.swift
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,395 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +import Foundation
 +import CryptoKit
@@ -1478,6 +1482,7 @@ new file mode 100644
 +    private func prepareLocked() throws -> [String: String] {
 +        try validateRoot()
 +        try cleanRollbackWriteTemporariesLocked()
++        try ResearchRollbackPrepareStaging.cleanOld(in: root)
 +        let modes = try dllModes(in: root)
 +        var record: [String: String] = [:]
 +        var files: [String: Data] = [:]
@@ -1487,17 +1492,19 @@ new file mode 100644
 +            files[name] = data
 +        }
 +        guard try kind(backup) == nil else { throw Failure.unsafePath }
-+        try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: false,
-+                                                attributes: [.posixPermissions: 0o700])
-+        for name in Self.names {
-+            guard let data = files[name], let mode = modes[name] else { throw Failure.invalidJournal }
-+            let target = backup.appendingPathComponent(name)
-+            try durableWrite(data, to: target, replacing: false, mode: mode)
-+            guard hash(try read(target)) == record[name] else { throw Failure.corruptBackup }
++        try ResearchRollbackPrepareStaging.publish(in: root) { stage in
++            for name in Self.names {
++                guard let data = files[name], let mode = modes[name] else { throw Failure.invalidJournal }
++                let target = stage.appendingPathComponent(name)
++                try durableWrite(data, to: target, replacing: false, mode: mode)
++                guard hash(try read(target)) == record[name] else { throw Failure.corruptBackup }
++            }
++            let marker = stage.appendingPathComponent("journal.json")
++            try durableWrite(JSONEncoder().encode(record), to: marker, replacing: false)
++            guard try JSONDecoder().decode([String: String].self, from: read(marker)) == record else {
++                throw Failure.invalidJournal
++            }
 +        }
-+        try durableWrite(JSONEncoder().encode(record), to: journal, replacing: false)
-+        // Persist the new .rollback directory entry in the fixture root as well.
-+        try syncWriteDirectory(root)
 +        return record
 +    }
 +
@@ -1627,12 +1634,6 @@ new file mode 100644
 +        return descriptor
 +    }
 +
-+    private func syncWriteDirectory(_ parent: URL) throws {
-+        let descriptor = try openWriteDirectory(parent)
-+        defer { _ = Darwin.close(descriptor) }
-+        guard fsync(descriptor) == 0 else { throw Self.writeError() }
-+    }
-+
 +    private static func writeError() -> NSError {
 +        NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
 +    }
@@ -1704,6 +1705,151 @@ new file mode 100644
 +    public func verifyBaseline(_ key: LocalEngineSelection.Key) async throws -> Bool {
 +        guard key == baseline, try await isStopped() else { return false }
 +        return try rollback.verify()
++    }
++}
+diff --git a/app/Madeira/ResearchRollbackPrepareStaging.swift b/app/Madeira/ResearchRollbackPrepareStaging.swift
+new file mode 100644
+--- /dev/null
++++ b/app/Madeira/ResearchRollbackPrepareStaging.swift
+@@ -0,0 +1,140 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++import Foundation
++import Darwin
++
++/// Only called inside the existing isolated fixture lock; never adopts an orphan as a backup.
++enum ResearchRollbackPrepareStaging {
++    private static let prefix = ".gamebridge-rollback-prepare-"
++    private static let writePrefix = ".gamebridge-rollback-write-"
++    private static let expected = Set(["xtajit64.dll", "xtajit.dll", "journal.json"])
++
++    static func cleanOld(in root: URL) throws {
++        let directory = try openDirectory(root)
++        defer { _ = Darwin.close(directory) }
++        var budget = 4096
++        let listing = try entries(in: directory, budget: &budget)
++        var processed = 0
++        for name in listing.names where matches(name, prefix: prefix, suffix: "") {
++            guard processed < 128, budget > 0 else { break }
++            processed += 1
++            try removeStage(parent: directory, name: name, budget: &budget)
++        }
++    }
++
++    // The synchronous writer supplies fully verified DLLs and journal before publication.
++    static func publish(in root: URL, writer: (URL) throws -> Void) throws {
++        let directory = try openDirectory(root)
++        defer { _ = Darwin.close(directory) }
++        let name = prefix + UUID().uuidString
++        guard mkdirat(directory, name, mode_t(0o700)) == 0 else { throw ioError() }
++        var published = false
++        defer {
++            if !published {
++                var budget = 4096
++                try? removeStage(parent: directory, name: name, budget: &budget)
++            }
++        }
++        let stage = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
++        guard stage >= 0 else { throw ioError() }
++        defer { _ = Darwin.close(stage) }
++        try writer(root.appendingPathComponent(name))
++        var budget = 4096
++        let listing = try entries(in: stage, budget: &budget)
++        guard listing.complete, Set(listing.names) == expected,
++              listing.names.allSatisfy({ ordinaryFile(in: stage, name: $0) }),
++              sameDirectory(stage, parent: directory, name: name) else {
++            throw ResearchFileRollback.Failure.unsafePath
++        }
++        guard fsync(stage) == 0 else { throw ioError() }
++        guard renameatx_np(directory, name, directory, ".rollback", UInt32(RENAME_EXCL)) == 0 else {
++            throw ioError()
++        }
++        published = true
++        // A post-publication sync failure must retain the complete backup.
++        guard fsync(directory) == 0 else { throw ioError() }
++    }
++
++    private static func removeStage(parent: Int32, name: String, budget: inout Int) throws {
++        guard matches(name, prefix: prefix, suffix: "") else { return }
++        let stage = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
++        guard stage >= 0 else { return }
++        defer { _ = Darwin.close(stage) }
++        let listing = try entries(in: stage, budget: &budget)
++        // Inspect the complete directory before deleting anything. Unknown content preserves it.
++        guard listing.complete, listing.names.allSatisfy({
++            allowedEntry($0) && ordinaryFile(in: stage, name: $0)
++        }), sameDirectory(stage, parent: parent, name: name) else { return }
++        for entry in listing.names {
++            guard unlinkat(stage, entry, 0) == 0 else { throw ioError() }
++        }
++        guard fsync(stage) == 0 else { throw ioError() }
++        guard unlinkat(parent, name, AT_REMOVEDIR) == 0 else { throw ioError() }
++        guard fsync(parent) == 0 else { throw ioError() }
++    }
++
++    private static func entries(in directory: Int32, budget: inout Int) throws
++        -> (names: [String], complete: Bool) {
++        // Open a fresh directory description so repeated scans do not share a cursor.
++        let descriptor = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
++        guard descriptor >= 0 else { throw ioError() }
++        guard let stream = fdopendir(descriptor) else {
++            _ = Darwin.close(descriptor)
++            throw ioError()
++        }
++        defer { _ = closedir(stream) }
++        var names: [String] = []
++        while budget > 0 {
++            budget -= 1
++            errno = 0
++            guard let entry = readdir(stream) else {
++                if errno != 0 { throw ioError() }
++                return (names, true)
++            }
++            let name = withUnsafePointer(to: &entry.pointee.d_name) {
++                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) {
++                    String(validatingUTF8: $0)
++                }
++            }
++            guard let name else { return (names, false) }
++            if name != ".", name != ".." { names.append(name) }
++        }
++        return (names, false)
++    }
++
++    private static func allowedEntry(_ name: String) -> Bool {
++        expected.contains(name) || matches(name, prefix: writePrefix, suffix: ".tmp")
++    }
++
++    private static func matches(_ name: String, prefix: String, suffix: String) -> Bool {
++        guard name.hasPrefix(prefix), name.hasSuffix(suffix),
++              name.utf8.count == prefix.utf8.count + 36 + suffix.utf8.count else { return false }
++        let token = String(name.dropFirst(prefix.count).dropLast(suffix.count))
++        guard let uuid = UUID(uuidString: token) else { return false }
++        return token.lowercased() == uuid.uuidString.lowercased()
++    }
++
++    private static func ordinaryFile(in directory: Int32, name: String) -> Bool {
++        var info = stat()
++        return fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 &&
++            (info.st_mode & S_IFMT) == S_IFREG && info.st_nlink == 1
++    }
++
++    private static func sameDirectory(_ descriptor: Int32, parent: Int32, name: String) -> Bool {
++        var opened = stat()
++        var current = stat()
++        return fstat(descriptor, &opened) == 0 &&
++            fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
++            (current.st_mode & S_IFMT) == S_IFDIR &&
++            opened.st_dev == current.st_dev && opened.st_ino == current.st_ino
++    }
++
++    private static func openDirectory(_ root: URL) throws -> Int32 {
++        let descriptor = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
++        guard descriptor >= 0 else { throw ioError() }
++        return descriptor
++    }
++
++    private static func ioError() -> NSError {
++        NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
 +    }
 +}
 diff --git a/app/Madeira/GameBridgeContentRuntime.swift b/app/Madeira/GameBridgeContentRuntime.swift
