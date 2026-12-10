@@ -561,5 +561,139 @@ class RollbackTests(unittest.TestCase):
             self.assertEqual(Rollback(root).verify(), expected)
 
 
+    def test_prepare_cleans_root_write_orphan_before_publication(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            orphan = root / (rollback_module.WRITE_PREFIX + str(uuid.uuid4()) + ".tmp")
+            orphan.write_bytes(b"interrupted")
+            expected = self.seed(root)
+            self.assertFalse(orphan.exists())
+            self.assertEqual(Rollback(root).verify(), expected)
+            self.assertEqual(list(root.glob(rollback_module.PREPARE_PREFIX + "*")), [])
+
+    def test_prepare_existing_backup_cleans_both_directories_without_overwrite(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            expected = self.seed(root)
+            before = self.snapshot(root)
+            backup = root / ".rollback"
+            backup_inode = backup.stat().st_ino
+            orphans = []
+            for parent in (root, backup):
+                orphan = parent / (rollback_module.WRITE_PREFIX + str(uuid.uuid4()) + ".tmp")
+                orphan.write_bytes(b"interrupted")
+                orphans.append(orphan)
+            with self.assertRaisesRegex(FileExistsError, "backup already exists"):
+                Rollback(root).prepare()
+            self.assertFalse(any(path.exists() for path in orphans))
+            self.assertEqual(self.snapshot(root), before)
+            self.assertEqual(backup.stat().st_ino, backup_inode)
+            self.assertEqual(Rollback(root).verify(), expected)
+
+    def test_prepare_does_not_follow_linked_or_open_nondirectory_backup(self):
+        for kind in ("symlink", "file"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as folder:
+                base = Path(folder)
+                root, outside = base / "fixture", base / "outside"
+                root.mkdir()
+                outside.mkdir()
+                (root / ".gamebridge-research-fixture").touch()
+                for name in FILES:
+                    (root / name).write_bytes(name.encode())
+                name = rollback_module.WRITE_PREFIX + str(uuid.uuid4()) + ".tmp"
+                orphan = outside / name
+                orphan.write_bytes(b"outside")
+                (root / name).write_bytes(b"interrupted")
+                backup = root / ".rollback"
+                if kind == "symlink":
+                    backup.symlink_to(outside, target_is_directory=True)
+                else:
+                    backup.write_bytes(b"not a directory")
+                with patch.object(rollback_module, "_open_directory",
+                                  wraps=rollback_module._open_directory) as opened:
+                    with self.assertRaisesRegex(FileExistsError, "backup already exists"):
+                        Rollback(root).prepare()
+                    self.assertFalse(any(call.args[0] == ".rollback" for call in opened.call_args_list))
+                self.assertFalse((root / name).exists())
+                self.assertEqual(orphan.read_bytes(), b"outside")
+                if kind == "symlink":
+                    self.assertTrue(backup.is_symlink())
+                    self.assertEqual(os.readlink(backup), str(outside))
+                else:
+                    self.assertEqual(backup.read_bytes(), b"not a directory")
+                for name in FILES:
+                    self.assertEqual((root / name).read_bytes(), name.encode())
+
+    def test_prepare_cleanup_preserves_ineligible_entries_and_has_independent_limits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.seed(root)
+            before = self.snapshot(root)
+            lock_inode = (root / LOCK_NAME).stat().st_ino
+            session = root / "session.json"
+            session.write_bytes(b"session")
+            groups, kept, links = [], [], []
+            for parent in (root, root / ".rollback"):
+                def temporary():
+                    return parent / (rollback_module.WRITE_PREFIX + str(uuid.uuid4()) + ".tmp")
+
+                group = [temporary() for _ in range(130)]
+                for path in group:
+                    path.touch()
+                groups.append(group)
+                alias = parent / "alias"
+                malformed = parent / (rollback_module.WRITE_PREFIX + "not-a-uuid.tmp")
+                session_temp = parent / (".gamebridge-session-" + str(uuid.uuid4()) + ".tmp")
+                legacy = parent / "tmpABCDEF"
+                for path in (alias, malformed, session_temp, legacy):
+                    path.write_bytes(b"keep")
+                    kept.append(path)
+                hardlink = temporary()
+                os.link(alias, hardlink)
+                kept.append(hardlink)
+                link = temporary()
+                link.symlink_to(alias)
+                links.append((link, alias))
+                directory = temporary()
+                directory.mkdir()
+                nested = directory / "nested"
+                nested.write_bytes(b"keep")
+                kept.append(nested)
+            for remaining in (2, 0):
+                with self.assertRaisesRegex(FileExistsError, "backup already exists"):
+                    Rollback(root).prepare()
+                for group in groups:
+                    self.assertEqual(sum(path.exists() for path in group), remaining)
+            for path in kept:
+                self.assertEqual(path.read_bytes(), b"keep")
+            for link, alias in links:
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(os.readlink(link), str(alias))
+            self.assertEqual(self.snapshot(root), before)
+            self.assertEqual(session.read_bytes(), b"session")
+            self.assertEqual((root / LOCK_NAME).stat().st_ino, lock_inode)
+
+    def test_prepare_cleanup_syncs_before_existing_backup_rejection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.seed(root)
+            parents = (root, root / ".rollback")
+            for parent in parents:
+                (parent / (rollback_module.WRITE_PREFIX + str(uuid.uuid4()) + ".tmp")).touch()
+            real_fsync = os.fsync
+            synced = []
+
+            def observe_sync(descriptor):
+                info = os.fstat(descriptor)
+                synced.append((info.st_dev, info.st_ino))
+                real_fsync(descriptor)
+
+            with patch.object(rollback_module.os, "fsync", side_effect=observe_sync):
+                with self.assertRaisesRegex(FileExistsError, "backup already exists"):
+                    Rollback(root).prepare()
+            self.assertEqual(synced, [(parent.stat().st_dev, parent.stat().st_ino)
+                                      for parent in parents])
+
+
 if __name__ == "__main__":
     unittest.main()

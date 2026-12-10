@@ -199,6 +199,22 @@ def _clean_write_temporaries(directory):
         os.fsync(directory)
 
 
+def _clean_prepare_temporaries(parent):
+    # Caller holds the fixture lock. A missing or non-directory backup is not opened.
+    _clean_write_temporaries(parent)
+    try:
+        info = os.stat(".rollback", dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(info.st_mode):
+        return
+    backup = _open_directory(".rollback", dir_fd=parent)
+    try:
+        _clean_write_temporaries(backup)
+    finally:
+        os.close(backup)
+
+
 def _clean_restore_temporaries(root):
     parent = _open_directory(root)
     try:
@@ -282,6 +298,7 @@ class Rollback:
     def _prepare_locked(self):
         parent = _open_directory(self.root)
         try:
+            _clean_prepare_temporaries(parent)
             _clean_old_stages(parent)
             try:
                 os.stat(".rollback", dir_fd=parent, follow_symlinks=False)
