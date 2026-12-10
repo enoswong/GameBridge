@@ -81,7 +81,7 @@ public struct SteamFailureDiagnostic: Sendable {
 
     private static func assertionText(_ bytes: [UInt8]) -> String? {
         guard bytes.count >= 8 else { return nil }
-        let text = String(decoding: bytes, as: UTF8.self)
+        guard let text = String(bytes: bytes, encoding: .utf8) else { return nil }
         for marker in ["Assertion Failed:", "Assert("] {
             guard let range = text.range(of: marker) else { continue }
             let suffix = text[range.lowerBound...].trimmingCharacters(in: .whitespaces)
