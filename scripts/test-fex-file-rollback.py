@@ -1,6 +1,7 @@
 import json
 import errno
 import os
+import stat
 import uuid
 from unittest.mock import patch
 import select
@@ -297,6 +298,161 @@ class RollbackTests(unittest.TestCase):
             self.assertEqual(error.exception.errno, errno.ENOTSUP)
             self.assertFalse((root / ".rollback").exists())
             self.assertEqual(list(root.glob(rollback_module.PREPARE_PREFIX + "*")), [])
+
+
+    def test_restore_named_temporaries_and_directory_sync(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            expected = self.seed(root)
+            for name in FILES:
+                (root / ".rollback" / name).chmod(0o755)
+                (root / name).write_bytes(b"changed")
+                (root / name).chmod(0o600)
+            real_replace = os.replace
+            real_fsync = os.fsync
+            events = []
+            temporary_names = []
+
+            def observe_replace(source, target):
+                source, target = Path(source), Path(target)
+                self.assertEqual(source.parent, root)
+                self.assertTrue(rollback_module._matches_uuid(
+                    source.name, rollback_module.WRITE_PREFIX, ".tmp"))
+                self.assertTrue(source.is_file())
+                self.assertEqual(source.stat().st_nlink, 1)
+                temporary_names.append(source)
+                real_replace(source, target)
+                events.append(("replace", target.name))
+
+            def observe_sync(descriptor):
+                if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+                    info = os.fstat(descriptor)
+                    root_info = root.stat()
+                    self.assertEqual((info.st_dev, info.st_ino),
+                                     (root_info.st_dev, root_info.st_ino))
+                    events.append(("directory_sync", None))
+                real_fsync(descriptor)
+
+            with patch.object(rollback_module.os, "replace", side_effect=observe_replace), \
+                    patch.object(rollback_module.os, "fsync", side_effect=observe_sync):
+                self.assertEqual(Rollback(root).restore(), expected)
+            self.assertEqual(events, [
+                ("replace", FILES[0]), ("directory_sync", None),
+                ("replace", FILES[1]), ("directory_sync", None)])
+            self.assertEqual(len(set(temporary_names)), 2)
+            self.assertFalse(any(path.exists() for path in temporary_names))
+            for name in FILES:
+                self.assertEqual(stat.S_IMODE((root / name).stat().st_mode), 0o755)
+            self.assertEqual(Rollback(root).verify(), expected)
+
+    def test_restore_cleans_only_eligible_write_temporaries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            expected = self.seed(root)
+            before = self.snapshot(root)
+            session = root / "session.json"
+            session.write_bytes(b"session")
+            lock_info = (root / LOCK_NAME).stat()
+            removed = []
+            preserved = []
+            links = []
+            directories = []
+            for parent in (root, root / ".rollback"):
+                def temporary():
+                    return parent / (rollback_module.WRITE_PREFIX + str(uuid.uuid4()) + ".tmp")
+
+                orphan = temporary()
+                orphan.write_bytes(b"interrupted copy")
+                removed.append(orphan)
+                malformed = parent / (rollback_module.WRITE_PREFIX + "not-a-uuid.tmp")
+                other_session = parent / (".gamebridge-session-" + str(uuid.uuid4()) + ".tmp")
+                alias = parent / "unrelated"
+                for path in (malformed, other_session, alias):
+                    path.write_bytes(b"keep")
+                    preserved.append(path)
+                hardlink = temporary()
+                os.link(alias, hardlink)
+                preserved.append(hardlink)
+                for destination in (alias, parent / "missing"):
+                    link = temporary()
+                    link.symlink_to(destination)
+                    links.append((link, destination))
+                directory = temporary()
+                directory.mkdir()
+                (directory / "nested").write_bytes(b"keep")
+                directories.append(directory)
+            for name in FILES:
+                (root / name).write_bytes(b"changed")
+            self.assertEqual(Rollback(root).restore(), expected)
+            self.assertEqual(self.snapshot(root), before)
+            self.assertEqual(session.read_bytes(), b"session")
+            self.assertEqual((root / LOCK_NAME).stat().st_ino, lock_info.st_ino)
+            self.assertTrue((root / ".rollback").is_dir())
+            self.assertFalse(any(path.exists() for path in removed))
+            for path in preserved:
+                self.assertEqual(path.read_bytes(), b"keep")
+            for link, destination in links:
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(os.readlink(link), str(destination))
+            for directory in directories:
+                self.assertEqual((directory / "nested").read_bytes(), b"keep")
+            self.assertEqual(Rollback(root).verify(), expected)
+
+    def test_restore_cleanup_has_independent_directory_limits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            expected = self.seed(root)
+            groups = []
+            for parent in (root, root / ".rollback"):
+                group = [parent / (rollback_module.WRITE_PREFIX + str(uuid.uuid4()) + ".tmp")
+                         for _ in range(130)]
+                for path in group:
+                    path.touch()
+                groups.append(group)
+            self.assertEqual(Rollback(root).restore(), expected)
+            for group in groups:
+                self.assertEqual(sum(path.exists() for path in group), 2)
+            self.assertEqual(Rollback(root).restore(), expected)
+            self.assertFalse(any(path.exists() for group in groups for path in group))
+
+    def test_restore_directory_sync_failure_retains_published_dll(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            expected = self.seed(root)
+            before = self.snapshot(root)
+            for name in FILES:
+                (root / name).write_bytes(b"changed")
+            real_fsync = os.fsync
+
+            def fail_directory_sync(descriptor):
+                if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+                    raise OSError(errno.EIO, "injected directory sync failure")
+                real_fsync(descriptor)
+
+            with patch.object(rollback_module.os, "fsync", side_effect=fail_directory_sync):
+                with self.assertRaisesRegex(OSError, "injected directory sync failure"):
+                    Rollback(root).restore()
+            self.assertEqual(digest(root / FILES[0]), expected[FILES[0]])
+            self.assertEqual((root / FILES[1]).read_bytes(), b"changed")
+            for path, checksum in before.items():
+                if path.startswith(".rollback/"):
+                    self.assertEqual(digest(root / path), checksum)
+            self.assertEqual(list(root.glob(rollback_module.WRITE_PREFIX + "*")), [])
+            self.assertEqual(Rollback(root).restore(), expected)
+            self.assertEqual(Rollback(root).verify(), expected)
+
+    def test_restore_validates_backup_before_cleanup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.seed(root)
+            orphan = root / (rollback_module.WRITE_PREFIX + str(uuid.uuid4()) + ".tmp")
+            orphan.write_bytes(b"keep until validated")
+            (root / ".rollback" / FILES[1]).write_bytes(b"corrupt")
+            (root / FILES[0]).write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "corrupt backup"):
+                Rollback(root).restore()
+            self.assertEqual(orphan.read_bytes(), b"keep until validated")
+            self.assertEqual((root / FILES[0]).read_bytes(), b"changed")
 
 
 if __name__ == "__main__":

@@ -39,9 +39,9 @@ def digest(path):
     return checksum.hexdigest()
 
 
-def atomic_copy(source, target, *, staged=False):
+def atomic_copy(source, target, *, staged=False, sync_parent=False):
     if staged:
-        # Recognizable exclusive temporary name for interrupted prepare cleanup.
+        # Recognizable exclusive temporary name for interrupted rollback writes.
         name = target.parent / (WRITE_PREFIX + str(uuid.uuid4()) + ".tmp")
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     else:
@@ -53,6 +53,12 @@ def atomic_copy(source, target, *, staged=False):
             os.fsync(out.fileno())
         shutil.copymode(source, name)
         os.replace(name, target)
+        if sync_parent:
+            directory = _open_directory(target.parent)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
     finally:
         if os.path.exists(name):
             os.unlink(name)
@@ -162,6 +168,34 @@ def _clean_old_stages(parent):
         if _matches_uuid(name, PREPARE_PREFIX):
             processed += 1
             _remove_stage(parent, name, budget)
+
+
+def _clean_write_temporaries(directory):
+    # Each directory gets its own bounded scan and removal budget.
+    names, _ = _bounded_entries(directory, [4096])
+    removed = 0
+    for name in names:
+        if removed >= 128:
+            break
+        if _matches_uuid(name, WRITE_PREFIX, ".tmp") and _ordinary_entry(directory, name):
+            os.unlink(name, dir_fd=directory)
+            removed += 1
+    if removed:
+        os.fsync(directory)
+
+
+def _clean_restore_temporaries(root):
+    parent = _open_directory(root)
+    try:
+        # Open the real backup directory before deleting anything; never follow a link.
+        backup = _open_directory(".rollback", dir_fd=parent)
+        try:
+            _clean_write_temporaries(parent)
+            _clean_write_temporaries(backup)
+        finally:
+            os.close(backup)
+    finally:
+        os.close(parent)
 
 
 class Rollback:
@@ -299,8 +333,9 @@ class Rollback:
                 raise ValueError("corrupt backup")
             if (self.root / name).is_symlink():
                 raise ValueError("linked destination")
+        _clean_restore_temporaries(self.root)
         for name in FILES:
-            atomic_copy(self.backup / name, self.root / name)
+            atomic_copy(self.backup / name, self.root / name, staged=True, sync_parent=True)
         if any(digest(self.root / name) != record[name] for name in FILES):
             raise ValueError("restore mismatch")
         # Retain journal and backups for audit; repeated restore is safe.
