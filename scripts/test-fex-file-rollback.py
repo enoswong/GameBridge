@@ -1,4 +1,8 @@
 import json
+import errno
+import os
+import uuid
+from unittest.mock import patch
 import select
 import subprocess
 import sys
@@ -6,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from fex_file_rollback import Rollback, FILES, LOCK_NAME, ConcurrentWriterError, digest
+import fex_file_rollback as rollback_module
 
 
 class RollbackTests(unittest.TestCase):
@@ -154,6 +159,144 @@ class RollbackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaises(ValueError):
                 Rollback(folder)
+
+
+    def test_prepare_staging_and_existing_backup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            expected = self.seed(root)
+            before = self.snapshot(root)
+            (root / "session.json").write_bytes(b"session")
+            self.assertEqual(set(p.name for p in (root / ".rollback").iterdir()),
+                             set(FILES) | {"journal.json"})
+            self.assertEqual(list(root.glob(rollback_module.PREPARE_PREFIX + "*")), [])
+            with self.assertRaises(FileExistsError):
+                Rollback(root).prepare()
+            self.assertEqual(self.snapshot(root), before)
+            self.assertEqual((root / "session.json").read_bytes(), b"session")
+            self.assertEqual(Rollback(root).verify(), expected)
+
+    def test_failed_publication_can_retry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".gamebridge-research-fixture").touch()
+            for name in FILES:
+                (root / name).write_bytes(name.encode())
+            with patch.object(rollback_module, "_rename_exclusive",
+                              side_effect=OSError(errno.EIO, "injected")):
+                with self.assertRaises(OSError):
+                    Rollback(root).prepare()
+            self.assertFalse((root / ".rollback").exists())
+            self.assertEqual(list(root.glob(rollback_module.PREPARE_PREFIX + "*")), [])
+            self.assertEqual(Rollback(root).prepare(), Rollback(root).verify())
+
+    def test_partial_copy_failure_can_retry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".gamebridge-research-fixture").touch()
+            for name in FILES:
+                (root / name).write_bytes(name.encode())
+            real_copy = rollback_module.atomic_copy
+
+            def fail_second(source, target, **kwargs):
+                if source.name == FILES[1]:
+                    raise OSError(errno.EIO, "injected copy failure")
+                real_copy(source, target, **kwargs)
+
+            with patch.object(rollback_module, "atomic_copy", side_effect=fail_second):
+                with self.assertRaises(OSError):
+                    Rollback(root).prepare()
+            self.assertFalse((root / ".rollback").exists())
+            self.assertEqual(list(root.glob(rollback_module.PREPARE_PREFIX + "*")), [])
+            self.assertEqual(Rollback(root).prepare(), Rollback(root).verify())
+
+    def test_exclusive_rename_does_not_replace_existing_directory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            parent = rollback_module._open_directory(root)
+            try:
+                (root / "stage").mkdir()
+                (root / ".rollback").mkdir()
+                with self.assertRaises(FileExistsError):
+                    rollback_module._rename_exclusive(parent, "stage", ".rollback")
+                self.assertTrue((root / "stage").is_dir())
+                self.assertTrue((root / ".rollback").is_dir())
+            finally:
+                os.close(parent)
+
+    def test_orphan_stage_cleanup_preserves_unsafe_entries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".gamebridge-research-fixture").touch()
+            for name in FILES:
+                (root / name).write_bytes(name.encode())
+
+            def stage():
+                return root / (rollback_module.PREPARE_PREFIX + str(uuid.uuid4()))
+
+            safe, unknown, linked, hardlinked, outer_link = [stage() for _ in range(5)]
+            for directory in (safe, unknown, linked, hardlinked):
+                directory.mkdir()
+                (directory / FILES[0]).write_bytes(b"partial")
+            (safe / (rollback_module.WRITE_PREFIX + str(uuid.uuid4()) + ".tmp")).touch()
+            (unknown / "unexpected").touch()
+            (linked / "journal.json").symlink_to(root / "missing")
+            alias = root / "alias"
+            alias.write_bytes(b"linked")
+            os.link(alias, hardlinked / FILES[1])
+            outer_link.symlink_to(unknown, target_is_directory=True)
+            expected = Rollback(root).prepare()
+            self.assertFalse(safe.exists())
+            for directory in (unknown, linked, hardlinked):
+                self.assertEqual((directory / FILES[0]).read_bytes(), b"partial")
+            self.assertTrue((linked / "journal.json").is_symlink())
+            self.assertTrue(outer_link.is_symlink())
+            self.assertEqual((hardlinked / FILES[1]).stat().st_nlink, 2)
+            for name in FILES:
+                self.assertEqual((root / name).read_bytes(), name.encode())
+            self.assertTrue((unknown / "unexpected").exists())
+            self.assertEqual(Rollback(root).verify(), expected)
+
+    def test_legacy_incomplete_backup_is_never_removed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".gamebridge-research-fixture").touch()
+            for name in FILES:
+                (root / name).write_bytes(name.encode())
+            backup = root / ".rollback"
+            backup.mkdir()
+            (backup / FILES[0]).write_bytes(b"partial")
+            with self.assertRaises(FileExistsError):
+                Rollback(root).prepare()
+            self.assertEqual((backup / FILES[0]).read_bytes(), b"partial")
+            self.assertFalse((backup / "journal.json").exists())
+
+    def test_cleanup_candidate_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".gamebridge-research-fixture").touch()
+            for name in FILES:
+                (root / name).write_bytes(name.encode())
+            for _ in range(130):
+                (root / (rollback_module.PREPARE_PREFIX + str(uuid.uuid4()))).mkdir()
+            Rollback(root).prepare()
+            self.assertEqual(len(list(root.glob(rollback_module.PREPARE_PREFIX + "*"))), 2)
+            with self.assertRaises(FileExistsError):
+                Rollback(root).prepare()
+            self.assertEqual(list(root.glob(rollback_module.PREPARE_PREFIX + "*")), [])
+
+    def test_unsupported_exclusive_rename_fails_closed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".gamebridge-research-fixture").touch()
+            for name in FILES:
+                (root / name).write_bytes(name.encode())
+            with patch.object(rollback_module.sys, "platform", "unsupported"):
+                with self.assertRaises(OSError) as error:
+                    Rollback(root).prepare()
+            self.assertEqual(error.exception.errno, errno.ENOTSUP)
+            self.assertFalse((root / ".rollback").exists())
+            self.assertEqual(list(root.glob(rollback_module.PREPARE_PREFIX + "*")), [])
 
 
 if __name__ == "__main__":

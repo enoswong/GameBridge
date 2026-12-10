@@ -2,6 +2,7 @@
 """Rollback ordinary files in an isolated research workspace, never installed or signed apps."""
 import argparse
 from contextlib import contextmanager
+import ctypes
 import errno
 import fcntl
 import hashlib
@@ -12,9 +13,13 @@ import shutil
 import tempfile
 import stat
 import threading
+import sys
+import uuid
 
 FILES = ("xtajit64.dll", "xtajit.dll")
 LOCK_NAME = ".gamebridge-rollback.lock"
+PREPARE_PREFIX = ".gamebridge-rollback-prepare-"
+WRITE_PREFIX = ".gamebridge-rollback-write-"
 _registry_lock = threading.Lock()
 _held_roots = set()
 
@@ -34,8 +39,13 @@ def digest(path):
     return checksum.hexdigest()
 
 
-def atomic_copy(source, target):
-    fd, name = tempfile.mkstemp(dir=target.parent)
+def atomic_copy(source, target, *, staged=False):
+    if staged:
+        # Recognizable exclusive temporary name for interrupted prepare cleanup.
+        name = target.parent / (WRITE_PREFIX + str(uuid.uuid4()) + ".tmp")
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    else:
+        fd, name = tempfile.mkstemp(dir=target.parent)
     try:
         with os.fdopen(fd, "wb") as out, source.open("rb") as inp:
             shutil.copyfileobj(inp, out)
@@ -46,6 +56,112 @@ def atomic_copy(source, target):
     finally:
         if os.path.exists(name):
             os.unlink(name)
+
+
+def _matches_uuid(name, prefix, suffix=""):
+    if not name.startswith(prefix) or not name.endswith(suffix):
+        return False
+    token = name[len(prefix):len(name) - len(suffix)]
+    try:
+        return len(token) == 36 and str(uuid.UUID(token)) == token.lower()
+    except ValueError:
+        return False
+
+
+def _open_directory(path, dir_fd=None):
+    return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+
+
+def _rename_exclusive(parent, source, target):
+    """Never fall back to replacement rename on an unsupported platform."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin":
+        function = getattr(libc, "renameatx_np", None)
+        flags = 0x00000004  # RENAME_EXCL
+    elif sys.platform.startswith("linux"):
+        function = getattr(libc, "renameat2", None)
+        flags = 1  # RENAME_NOREPLACE
+    else:
+        function = None
+    if function is None:
+        raise OSError(errno.ENOTSUP, "exclusive directory rename unavailable")
+    function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                         ctypes.c_char_p, ctypes.c_uint]
+    function.restype = ctypes.c_int
+    if function(parent, os.fsencode(source), parent, os.fsencode(target), flags) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), target)
+
+
+def _bounded_entries(directory, budget):
+    names = []
+    with os.scandir(directory) as entries:
+        while budget[0] > 0:
+            budget[0] -= 1
+            entry = next(entries, None)
+            if entry is None:
+                return names, True
+            names.append(entry.name)
+    return names, False
+
+
+def _same_directory(parent, name, directory):
+    try:
+        current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        opened = os.fstat(directory)
+        return (stat.S_ISDIR(current.st_mode)
+                and (current.st_dev, current.st_ino) == (opened.st_dev, opened.st_ino))
+    except FileNotFoundError:
+        return False
+
+
+def _ordinary_entry(directory, name):
+    info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+
+
+def _remove_stage(parent, name, budget, owned=None):
+    if not _matches_uuid(name, PREPARE_PREFIX):
+        return
+    try:
+        directory = _open_directory(name, dir_fd=parent)
+    except OSError:
+        return
+    try:
+        if owned is not None and not _same_directory(parent, name, owned):
+            return
+        names, complete = _bounded_entries(directory, budget)
+        if not complete:
+            return
+        # Inspect all entries before unlinking any; unknown content preserves the stage.
+        for entry in names:
+            if not (entry in (*FILES, "journal.json")
+                    or _matches_uuid(entry, WRITE_PREFIX, ".tmp")):
+                return
+            if not _ordinary_entry(directory, entry):
+                return
+        if not _same_directory(parent, name, directory):
+            return
+        for entry in names:
+            os.unlink(entry, dir_fd=directory)
+        os.fsync(directory)
+        os.rmdir(name, dir_fd=parent)
+        os.fsync(parent)
+    finally:
+        os.close(directory)
+
+
+def _clean_old_stages(parent):
+    # One shared budget across the root and all candidate stage directories.
+    budget = [4096]
+    names, _ = _bounded_entries(parent, budget)
+    processed = 0
+    for name in names:
+        if processed >= 128 or budget[0] <= 0:
+            break
+        if _matches_uuid(name, PREPARE_PREFIX):
+            processed += 1
+            _remove_stage(parent, name, budget)
 
 
 class Rollback:
@@ -115,20 +231,56 @@ class Rollback:
             return self._prepare_locked()
 
     def _prepare_locked(self):
-        self.backup.mkdir(mode=0o700)
+        parent = _open_directory(self.root)
+        try:
+            _clean_old_stages(parent)
+            try:
+                os.stat(".rollback", dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                raise FileExistsError(errno.EEXIST, "backup already exists", str(self.backup))
+            name = PREPARE_PREFIX + str(uuid.uuid4())
+            os.mkdir(name, mode=0o700, dir_fd=parent)
+            directory = _open_directory(name, dir_fd=parent)
+            published = False
+            try:
+                record = self._write_staged_backup(self.root / name)
+                names, complete = _bounded_entries(directory, [4096])
+                if (not complete or set(names) != set((*FILES, "journal.json"))
+                        or not all(_ordinary_entry(directory, entry) for entry in names)
+                        or not _same_directory(parent, name, directory)):
+                    raise ValueError("unsafe staging directory")
+                os.fsync(directory)
+                _rename_exclusive(parent, name, ".rollback")
+                published = True
+                os.fsync(parent)
+                return record
+            finally:
+                try:
+                    if not published:
+                        _remove_stage(parent, name, [4096], owned=directory)
+                finally:
+                    os.close(directory)
+        finally:
+            os.close(parent)
+
+    def _write_staged_backup(self, stage):
         record = {}
         for name in FILES:
             source = self.root / name
             expected = digest(source)
-            atomic_copy(source, self.backup / name)
-            if digest(self.backup / name) != expected:
+            atomic_copy(source, stage / name, staged=True)
+            if digest(stage / name) != expected:
                 raise ValueError("backup mismatch")
             record[name] = expected
-        journal = self.backup / "journal.json"
+        journal = stage / "journal.json"
         with journal.open("x") as stream:
             json.dump(record, stream, sort_keys=True)
             stream.flush()
             os.fsync(stream.fileno())
+        if json.loads(journal.read_text()) != record:
+            raise ValueError("journal mismatch")
         return record
 
     def restore(self):
