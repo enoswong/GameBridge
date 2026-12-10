@@ -112,6 +112,11 @@ public struct ResearchFileRollback: Sendable {
         let directory = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard directory >= 0 else { throw Failure.unsafePath }
         defer { _ = Darwin.close(directory) }
+        try cleanTemporaries(directory: directory, prefix: ".gamebridge-session-")
+    }
+
+    // Both namespaces share the same bounded, non-following scanner.
+    private func cleanTemporaries(directory: Int32, prefix: String) throws {
         let scanDescriptor = dup(directory)
         guard scanDescriptor >= 0 else { throw Failure.unsafePath }
         guard let stream = fdopendir(scanDescriptor) else {
@@ -119,13 +124,13 @@ public struct ResearchFileRollback: Sendable {
             throw Failure.unsafePath
         }
         defer { _ = closedir(stream) }
-        let removed = try scanSessionTemporaries(directory: directory, nextEntry: { readdir(stream) })
+        let removed = try scanTemporaries(directory: directory, prefix: prefix, nextEntry: { readdir(stream) })
         if removed > 0, fsync(directory) != 0 { throw Failure.unsafePath }
     }
 
     // Keep DIR's SDK-specific imported pointer type at the fdopendir/readdir call site.
-    private func scanSessionTemporaries(
-        directory: Int32, nextEntry: () -> UnsafeMutablePointer<dirent>?
+    private func scanTemporaries(
+        directory: Int32, prefix: String, nextEntry: () -> UnsafeMutablePointer<dirent>?
     ) throws -> Int {
         var removed = 0
         for _ in 0..<4096 {
@@ -139,7 +144,7 @@ public struct ResearchFileRollback: Sendable {
                     String(validatingUTF8: $0)
                 }
             }
-            guard let name, Self.isSessionTemporaryName(name) else { continue }
+            guard let name, Self.isTemporaryName(name, prefix: prefix) else { continue }
             guard Self.isUnlinkedTemporary(directory: directory, name: name) else { continue }
             // unlinkat is relative to the opened directory and never follows a link.
             guard unlinkat(directory, name, 0) == 0 else { throw Failure.unsafePath }
@@ -155,8 +160,7 @@ public struct ResearchFileRollback: Sendable {
             (info.st_mode & S_IFMT) == S_IFREG && info.st_nlink == 1
     }
 
-    private static func isSessionTemporaryName(_ name: String) -> Bool {
-        let prefix = ".gamebridge-session-"
+    private static func isTemporaryName(_ name: String, prefix: String) -> Bool
         let suffix = ".tmp"
         guard name.hasPrefix(prefix), name.hasSuffix(suffix),
               name.utf8.count == prefix.utf8.count + 36 + suffix.utf8.count else { return false }
@@ -171,6 +175,7 @@ public struct ResearchFileRollback: Sendable {
 
     private func prepareLocked() throws -> [String: String] {
         try validateRoot()
+        try cleanRollbackWriteTemporariesLocked()
         var record: [String: String] = [:]
         var files: [String: Data] = [:]
         for name in Self.names {
@@ -216,6 +221,7 @@ public struct ResearchFileRollback: Sendable {
 
     fileprivate func restoreLocked() throws -> [String: String] {
         let checked = try checkedBackup()
+        try cleanRollbackWriteTemporariesLocked()
         // Validate every backup and destination before writing either file.
         for name in Self.names {
             guard let data = checked.files[name] else { throw Failure.invalidJournal }
@@ -241,6 +247,24 @@ public struct ResearchFileRollback: Sendable {
 }
 
 private extension ResearchFileRollback {
+    // Caller holds the existing fixture lock. Each directory has its own scan/removal budget.
+    private func cleanRollbackWriteTemporariesLocked() throws {
+        try validateRoot()
+        let directory = try openWriteDirectory(root)
+        defer { _ = Darwin.close(directory) }
+        try cleanTemporaries(directory: directory, prefix: ".gamebridge-rollback-write-")
+        var info = stat()
+        guard fstatat(directory, ".rollback", &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+            if errno == ENOENT { return }
+            throw Failure.unsafePath
+        }
+        guard (info.st_mode & S_IFMT) == S_IFDIR else { throw Failure.unsafePath }
+        let backupDirectory = openat(directory, ".rollback", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard backupDirectory >= 0 else { throw Failure.unsafePath }
+        defer { _ = Darwin.close(backupDirectory) }
+        try cleanTemporaries(directory: backupDirectory, prefix: ".gamebridge-rollback-write-")
+    }
+
     // Called only inside the existing rollback transaction. A failed post-rename sync
     // leaves the published file intact and propagates the error to the caller.
     private func durableWrite(_ data: Data, to target: URL, replacing: Bool) throws {
