@@ -131,14 +131,16 @@ public enum RuntimeAdapter {
             )
         }
         let sessionID = UUID()
+        let windows = SteamWindowSummaryStore()
         let before = SteamDumpSnapshot.capture(prefix: environment.prefix, steamRelativePath: steamPath)
         control(RunnerControlEvent(sessionID: sessionID, kind: "prepared", processID: nil, exitStatus: nil))
         let status = try await session(
             engine: engine, lease: lease, arguments: command.launchArguments(virtualDesktop: virtualDesktop),
                                       sessionID: sessionID, traceWindowProcess: traceWindowProcess, control: control,
-                                          log: log)
+                                          log: log, windows: windows)
         let after = SteamDumpSnapshot.capture(prefix: environment.prefix, steamRelativePath: steamPath)
-        let result = before.result(sessionID: sessionID, exitStatus: status, endedAt: Date(), after: after)
+        let result = await before.result(sessionID: sessionID, exitStatus: status, endedAt: Date(), after: after,
+                                         windowObservation: windows.summary)
         log("[GameBridge] Steam session \(sessionID) exited with status \(status).\n")
         for name in result.newDumpNames { log("[GameBridge] New Steam dump: " + name + "\n") }
         if !result.dumpScanComplete { log("[GameBridge] Steam dump comparison unavailable.\n") }
@@ -198,7 +200,8 @@ public enum RuntimeAdapter {
                                 sessionID: UUID = UUID(),
                                 traceWindowProcess: String? = nil,
                                 control: @escaping @Sendable (RunnerControlEvent) -> Void = { _ in },
-                                log: @escaping @Sendable (String) -> Void = { _ in }) async throws -> Int32 {
+                                log: @escaping @Sendable (String) -> Void = { _ in },
+                                windows: SteamWindowSummaryStore? = nil) async throws -> Int32 {
         try Task.checkCancellation()
         try preflight(engine: engine, lease: lease)
         return try await retainingSession(lease: lease) {
@@ -209,7 +212,8 @@ public enum RuntimeAdapter {
             do {
                 status = try await execute(engine: engine, prefix: lease.environment.prefix,
                                            arguments: arguments, sessionID: sessionID,
-                                               traceWindowProcess: traceWindowProcess, control: control, log: log)
+                                               traceWindowProcess: traceWindowProcess, control: control, log: log,
+                                               windows: windows)
             } catch {
                 try await waitForEnvironment(engine: engine, prefix: lease.environment.prefix)
                 throw error
@@ -234,7 +238,8 @@ public enum RuntimeAdapter {
     private static func execute(engine: InstalledEngine, prefix: URL, arguments: [String], sessionID: UUID = UUID(),
                                 traceWindowProcess: String? = nil,
                                 control: @escaping @Sendable (RunnerControlEvent) -> Void = { _ in },
-                                log: @escaping @Sendable (String) -> Void) async throws -> Int32 {
+                                log: @escaping @Sendable (String) -> Void,
+                                windows: SteamWindowSummaryStore? = nil) async throws -> Int32 {
         let process = Process()
         process.executableURL = try ManagedPath.child(engine.manifest.winePath, under: engine.directory)
         process.arguments = arguments
@@ -251,7 +256,7 @@ public enum RuntimeAdapter {
         }
         process.environment = environment
         var status: Int32?
-        var windowObserver: Task<Void, Never>?
+        var windowObserver: Task<SteamWindowSummary, Never>?
         defer { windowObserver?.cancel() }
         for await event in try process.runStream(name: "windows-steam", fileHandle: nil) {
             switch event {
@@ -263,7 +268,7 @@ public enum RuntimeAdapter {
             case .message(let text), .error(let text): log(text)
             case .terminated(let child):
                 windowObserver?.cancel()
-                await windowObserver?.value
+                if let summary = await windowObserver?.value { await windows?.save(summary) }
                 status = child.terminationStatus
             }
         }

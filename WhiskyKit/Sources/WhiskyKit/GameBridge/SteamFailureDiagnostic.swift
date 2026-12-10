@@ -15,6 +15,9 @@ public struct SteamFailureDiagnostic: Sendable {
     public let scanComplete: Bool
     public let truncated: Bool
     public var exitStatus: Int32? { result?.exitStatus }
+    public var windowObservationText: String {
+        result?.windowObservation?.diagnosticText ?? "視窗觀察：未有記錄"
+    }
 
     public static func inspect(prefix: URL, steamRelativePath: String, result: SteamLaunchResult?) -> Self {
         let snapshot = SteamDumpSnapshot.capture(prefix: prefix, steamRelativePath: steamRelativePath)

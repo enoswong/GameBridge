@@ -7,6 +7,17 @@ public struct SteamLaunchResult: Codable, Equatable, Sendable {
     public let endedAt: Date
     public let newDumpNames: [String]
     public let dumpScanComplete: Bool
+    public let windowObservation: SteamWindowSummary?
+
+    public init(sessionID: UUID, exitStatus: Int32, endedAt: Date, newDumpNames: [String],
+                dumpScanComplete: Bool, windowObservation: SteamWindowSummary? = nil) {
+        self.sessionID = sessionID
+        self.exitStatus = exitStatus
+        self.endedAt = endedAt
+        self.newDumpNames = newDumpNames
+        self.dumpScanComplete = dumpScanComplete
+        self.windowObservation = windowObservation
+    }
 
     public var failed: Bool { exitStatus != 0 || !newDumpNames.isEmpty }
 }
@@ -55,10 +66,11 @@ struct SteamDumpSnapshot: Sendable {
         return names
     }
 
-    func result(sessionID: UUID, exitStatus: Int32, endedAt: Date, after: Self) -> SteamLaunchResult {
+    func result(sessionID: UUID, exitStatus: Int32, endedAt: Date, after: Self,
+                windowObservation: SteamWindowSummary? = nil) -> SteamLaunchResult {
         let complete = names != nil && after.names != nil
         let added = complete ? (after.names ?? []).subtracting(names ?? []).sorted() : []
         return SteamLaunchResult(sessionID: sessionID, exitStatus: exitStatus, endedAt: endedAt,
-                                 newDumpNames: added, dumpScanComplete: complete)
+                                 newDumpNames: added, dumpScanComplete: complete, windowObservation: windowObservation)
     }
 }

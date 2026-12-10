@@ -63,6 +63,7 @@ extension SetupView {
         } else {
             Text("退出碼：未有記錄").foregroundStyle(.secondary)
         }
+        Text(diagnostic.windowObservationText).font(.caption)
         if !diagnostic.scanComplete {
             Text("未能完整讀取或比較 Steam dump。").font(.caption)
         }

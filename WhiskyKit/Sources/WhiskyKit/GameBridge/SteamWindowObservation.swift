@@ -4,7 +4,7 @@ import Foundation
 import CoreGraphics
 #endif
 
-enum SteamWindowVisibility: String, Sendable {
+public enum SteamWindowVisibility: String, Codable, Sendable {
     case visible, notVisible, unknown
 
     var eventKind: String {
@@ -68,12 +68,14 @@ enum SteamWindowObservation {
 
     static func observeSteamWindows(
         process: Process, sessionID: UUID, control: @escaping @Sendable (RunnerControlEvent) -> Void
-    ) -> Task<Void, Never> {
+    ) -> Task<SteamWindowSummary, Never> {
         Task.detached(priority: .utility) {
+            var summary = SteamWindowSummary()
             var previous: SteamWindowVisibility?
             while !Task.isCancelled, process.isRunning {
                 let visibility = observe(clientPID: process.processIdentifier)
                 guard !Task.isCancelled, process.isRunning else { break }
+                summary.record(visibility)
                 if visibility != previous {
                     control(RunnerControlEvent(sessionID: sessionID, kind: visibility.eventKind,
                                                processID: process.processIdentifier, exitStatus: nil))
@@ -81,6 +83,7 @@ enum SteamWindowObservation {
                 }
                 do { try await Task.sleep(for: .seconds(3)) } catch { break }
             }
+            return summary
         }
     }
 
