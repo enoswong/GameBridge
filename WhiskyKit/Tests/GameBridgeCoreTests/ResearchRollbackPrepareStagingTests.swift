@@ -46,6 +46,28 @@ final class ResearchRollbackPrepareStagingTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: before[4]), record)
     }
 
+    func testExclusiveDirectoryRenamePreservesExistingBackup() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let rollback = try seed(root)
+        _ = try rollback.prepare()
+        let backup = root.appendingPathComponent(".rollback")
+        let published = names + ["journal.json"]
+        let before = try published.map { try Data(contentsOf: backup.appendingPathComponent($0)) }
+        try rollback.withExclusiveLock {
+            XCTAssertThrowsError(try ResearchRollbackPrepareStaging.publish(in: root) { stage in
+                for (name, bytes) in zip(published, before) {
+                    try bytes.write(to: stage.appendingPathComponent(name))
+                }
+            }) { error in
+                XCTAssertEqual((error as NSError).domain, NSPOSIXErrorDomain)
+            }
+        }
+        XCTAssertEqual(try published.map { try Data(contentsOf: backup.appendingPathComponent($0)) }, before)
+        XCTAssertTrue(try stagedNames(root).isEmpty)
+        XCTAssertTrue(try rollback.verify())
+    }
+
     func testFailedWriterDoesNotPublishAndPrepareCanRetry() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -81,10 +103,8 @@ final class ResearchRollbackPrepareStagingTests: XCTestCase {
         let original = root.appendingPathComponent(names[0])
         try FileManager.default.createSymbolicLink(at: linked.appendingPathComponent(names[0]),
                                                    withDestinationURL: original)
-        try FileManager.default.linkItem(at: original, to: hardLinked.appendingPathComponent(names[0]))
         try FileManager.default.createSymbolicLink(at: outerLink, withDestinationURL: unknown)
-        // The linked source must not invalidate the real DLLs used for prepare.
-        try FileManager.default.removeItem(at: hardLinked.appendingPathComponent(names[0]))
+        // Use a separate inode so the real source DLLs remain singly linked.
         let alias = root.appendingPathComponent("alias")
         try bytes.write(to: alias)
         try FileManager.default.linkItem(at: alias, to: hardLinked.appendingPathComponent(names[0]))

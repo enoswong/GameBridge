@@ -186,8 +186,9 @@ public struct ResearchFileRollback: Sendable {
                 guard hash(try read(target)) == record[name] else { throw Failure.corruptBackup }
             }
             let marker = stage.appendingPathComponent("journal.json")
-            try durableWrite(JSONEncoder().encode(record), to: marker, replacing: false)
-            guard try JSONDecoder().decode([String: String].self, from: read(marker)) == record else {
+            let journalBytes = try JSONEncoder().encode(record)
+            try durableWrite(journalBytes, to: marker, replacing: false)
+            guard try read(marker) == journalBytes else {
                 throw Failure.invalidJournal
             }
         }

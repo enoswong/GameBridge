@@ -27,16 +27,16 @@ enum ResearchRollbackPrepareStaging {
         defer { _ = Darwin.close(directory) }
         let name = prefix + UUID().uuidString
         guard mkdirat(directory, name, mode_t(0o700)) == 0 else { throw ioError() }
+        let stage = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard stage >= 0 else { throw ioError() }
+        defer { _ = Darwin.close(stage) }
         var published = false
         defer {
-            if !published {
+            if !published, sameDirectory(stage, parent: directory, name: name) {
                 var budget = 4096
                 try? removeStage(parent: directory, name: name, budget: &budget)
             }
         }
-        let stage = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard stage >= 0 else { throw ioError() }
-        defer { _ = Darwin.close(stage) }
         try writer(root.appendingPathComponent(name))
         var budget = 4096
         let listing = try entries(in: stage, budget: &budget)

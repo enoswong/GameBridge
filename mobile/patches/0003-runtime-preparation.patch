@@ -1311,7 +1311,7 @@ diff --git a/app/Madeira/ResearchFileRollback.swift b/app/Madeira/ResearchFileRo
 new file mode 100644
 --- /dev/null
 +++ b/app/Madeira/ResearchFileRollback.swift
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,396 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +import Foundation
 +import CryptoKit
@@ -1500,8 +1500,9 @@ new file mode 100644
 +                guard hash(try read(target)) == record[name] else { throw Failure.corruptBackup }
 +            }
 +            let marker = stage.appendingPathComponent("journal.json")
-+            try durableWrite(JSONEncoder().encode(record), to: marker, replacing: false)
-+            guard try JSONDecoder().decode([String: String].self, from: read(marker)) == record else {
++            let journalBytes = try JSONEncoder().encode(record)
++            try durableWrite(journalBytes, to: marker, replacing: false)
++            guard try read(marker) == journalBytes else {
 +                throw Failure.invalidJournal
 +            }
 +        }
@@ -1741,16 +1742,16 @@ new file mode 100644
 +        defer { _ = Darwin.close(directory) }
 +        let name = prefix + UUID().uuidString
 +        guard mkdirat(directory, name, mode_t(0o700)) == 0 else { throw ioError() }
++        let stage = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
++        guard stage >= 0 else { throw ioError() }
++        defer { _ = Darwin.close(stage) }
 +        var published = false
 +        defer {
-+            if !published {
++            if !published, sameDirectory(stage, parent: directory, name: name) {
 +                var budget = 4096
 +                try? removeStage(parent: directory, name: name, budget: &budget)
 +            }
 +        }
-+        let stage = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-+        guard stage >= 0 else { throw ioError() }
-+        defer { _ = Darwin.close(stage) }
 +        try writer(root.appendingPathComponent(name))
 +        var budget = 4096
 +        let listing = try entries(in: stage, budget: &budget)
