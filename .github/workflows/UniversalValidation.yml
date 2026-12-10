@@ -316,7 +316,7 @@ jobs:
           lines = updated.splitlines(keepends=True)
           resource_lines = [line for line in lines if "gamebridge-probes" in line]
           assert len(resource_lines) == 4, resource_lines
-          assert "".join(line for line in lines if "gamebridge-probes" not in line and not any(name in line for name in ["MadeiraProcessControl.swift","LocalEngineLaunchCoordinator.swift","LocalEngineSelection.swift","LocalEngineSession.swift","ResearchFileRollback.swift","GameBridgeContentRuntime.swift"])) == previous
+          assert "".join(line for line in lines if "gamebridge-probes" not in line and not any(name in line for name in ["MadeiraProcessControl.swift","LocalEngineLaunchCoordinator.swift","LocalEngineSelection.swift","LocalEngineSession.swift","ResearchFileRollback.swift","ResearchRollbackPrepareStaging.swift","GameBridgeContentRuntime.swift"])) == previous
           PY
           cmp "$project/app/Madeira/ContentView.swift" "$RUNNER_TEMP/madeira-ios/app/Madeira/ContentView.swift"
           grep -q 'fixture engine cache' "$project/engine-sentinel"
@@ -342,7 +342,7 @@ jobs:
           python3 - "$project/app/Madeira.xcodeproj/project.pbxproj" "$RUNNER_TEMP/native-v1-project.pbxproj" <<'PY'
           import pathlib, sys
           updated, previous = [pathlib.Path(p).read_text() for p in sys.argv[1:]]
-          names = ["MadeiraProcessControl.swift","LocalEngineLaunchCoordinator.swift","LocalEngineSelection.swift","LocalEngineSession.swift","ResearchFileRollback.swift","GameBridgeContentRuntime.swift"]
+          names = ["MadeiraProcessControl.swift","LocalEngineLaunchCoordinator.swift","LocalEngineSelection.swift","LocalEngineSession.swift","ResearchFileRollback.swift","ResearchRollbackPrepareStaging.swift","GameBridgeContentRuntime.swift"]
           assert all(sum(name in line for line in updated.splitlines()) == 4 for name in names)
           assert "".join(line for line in updated.splitlines(keepends=True) if not any(name in line for name in names)) == previous
           PY
