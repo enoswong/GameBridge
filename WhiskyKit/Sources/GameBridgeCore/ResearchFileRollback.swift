@@ -176,6 +176,7 @@ public struct ResearchFileRollback: Sendable {
     private func prepareLocked() throws -> [String: String] {
         try validateRoot()
         try cleanRollbackWriteTemporariesLocked()
+        let modes = try dllModes(in: root)
         var record: [String: String] = [:]
         var files: [String: Data] = [:]
         for name in Self.names {
@@ -187,9 +188,9 @@ public struct ResearchFileRollback: Sendable {
         try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         for name in Self.names {
-            guard let data = files[name] else { throw Failure.invalidJournal }
+            guard let data = files[name], let mode = modes[name] else { throw Failure.invalidJournal }
             let target = backup.appendingPathComponent(name)
-            try durableWrite(data, to: target, replacing: false)
+            try durableWrite(data, to: target, replacing: false, mode: mode)
             guard hash(try read(target)) == record[name] else { throw Failure.corruptBackup }
         }
         try durableWrite(JSONEncoder().encode(record), to: journal, replacing: false)
@@ -221,11 +222,12 @@ public struct ResearchFileRollback: Sendable {
 
     fileprivate func restoreLocked() throws -> [String: String] {
         let checked = try checkedBackup()
+        let modes = try dllModes(in: backup)
         try cleanRollbackWriteTemporariesLocked()
         // Validate every backup and destination before writing either file.
         for name in Self.names {
-            guard let data = checked.files[name] else { throw Failure.invalidJournal }
-            try durableWrite(data, to: root.appendingPathComponent(name), replacing: true)
+            guard let data = checked.files[name], let mode = modes[name] else { throw Failure.invalidJournal }
+            try durableWrite(data, to: root.appendingPathComponent(name), replacing: true, mode: mode)
         }
         guard try verifyLocked() else { throw Failure.baselineMismatch }
         return checked.record
@@ -267,7 +269,7 @@ private extension ResearchFileRollback {
 
     // Called only inside the existing rollback transaction. A failed post-rename sync
     // leaves the published file intact and propagates the error to the caller.
-    private func durableWrite(_ data: Data, to target: URL, replacing: Bool) throws {
+    private func durableWrite(_ data: Data, to target: URL, replacing: Bool, mode: mode_t? = nil) throws {
         let parent = target.deletingLastPathComponent()
         let directory = try openWriteDirectory(parent)
         defer { _ = Darwin.close(directory) }
@@ -282,6 +284,7 @@ private extension ResearchFileRollback {
         }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
         try handle.write(contentsOf: data)
+        if let mode { try applyMode(mode, descriptor: descriptor) }
         guard fsync(descriptor) == 0 else { throw Self.writeError() }
         let name = target.lastPathComponent
         let result = replacing
@@ -290,6 +293,30 @@ private extension ResearchFileRollback {
         guard result == 0 else { throw Self.writeError() }
         published = true
         guard fsync(directory) == 0 else { throw Self.writeError() }
+    }
+
+    // Read only the permission bits of both ordinary, singly linked source DLLs.
+    private func dllModes(in parent: URL) throws -> [String: mode_t] {
+        let directory = try openWriteDirectory(parent)
+        defer { _ = Darwin.close(directory) }
+        var modes: [String: mode_t] = [:]
+        for name in Self.names {
+            var info = stat()
+            guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
+                  (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1 else {
+                throw Failure.unsafePath
+            }
+            modes[name] = info.st_mode & mode_t(0o7777)
+        }
+        return modes
+    }
+
+    private func applyMode(_ mode: mode_t, descriptor: Int32) throws {
+        guard fchmod(descriptor, mode) == 0 else { throw Self.writeError() }
+        // Some filesystems can silently clear special bits. Do not publish a different mode.
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw Self.writeError() }
+        guard info.st_mode & mode_t(0o7777) == mode else { throw Failure.unsafePath }
     }
 
     private func openWriteDirectory(_ parent: URL) throws -> Int32 {
