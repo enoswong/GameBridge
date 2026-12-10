@@ -219,7 +219,8 @@ struct ContentView: View {
 
     private func managedStatusLabel(_ status: EnvironmentStatus) -> String {
         switch status {
-        case .running: return "執行中"
+        case .running: return "執行中／待確認"
+        case .ready: return "可啟動"
         case .needsAttention: return "需要恢復"
         default: return "已建立"
         }
@@ -229,6 +230,8 @@ struct ContentView: View {
         do {
             let coordinator = try EnvironmentCoordinator(root: GameBridgePaths.dataRoot)
             managedEnvironments = try await coordinator.environments().sorted { $0.createdAt < $1.createdAt }
+            await RunningEnvironmentRecovery.shared.schedule(
+                root: GameBridgePaths.dataRoot, environments: managedEnvironments)
             managedError = ""
             if let selected, !managedEnvironments.contains(where: { $0.prefix == selected }),
                !bottleVM.bottles.contains(where: { $0.url == selected && $0.isAvailable }) { self.selected = nil }

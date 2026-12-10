@@ -12,6 +12,7 @@ extension SetupView {
             engines = try await store.installedEngines()
             let coordinator = try EnvironmentCoordinator(root: GameBridgePaths.dataRoot)
             environments = try await coordinator.environments()
+            await RunningEnvironmentRecovery.shared.schedule(root: GameBridgePaths.dataRoot, environments: environments)
             archived = try await coordinator.archivedEnvironments()
             if !engines.contains(where: { $0.manifest.id == selectedEngine }) {
                 selectedEngine = engines.first?.manifest.id ?? "" }

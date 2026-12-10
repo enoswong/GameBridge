@@ -145,14 +145,14 @@ struct SetupView: View {
         } else if loadFailed {
             Button("重試") { Task { await refresh() } }
                 .buttonStyle(.borderedProminent)
-        } else if let selected = selection, selected.steamRelativePath != nil {
+        } else if let selected = selection, selected.status == .running || selected.steamRelativePath != nil {
             switch selected.status {
             case .ready:
                 steamReadyControls(for: selected)
             case .running:
-                Text("Steam 正在執行。可在 Steam 收藏庫切換遊戲。")
+                Text("環境記錄為執行中，正確認 Steam／Wine 是否已結束。確認閒置後會自動恢復。")
                     .foregroundStyle(.secondary)
-                Button("Steam 已關閉？重新檢查") {
+                Button("Steam 已關閉？檢查並恢復") {
                     Task { await run(["recover", "--environment", selected.id]) }
                 }
             case .created, .initializing, .needsAttention:

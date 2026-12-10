@@ -179,6 +179,29 @@ public actor EnvironmentCoordinator {
     public func recoveryLease(id: String) throws -> EnvironmentLease {
         try acquireLease(id: id, recovering: true)
     }
+    // Refresh may recover only a persisted running marker, never an active writer.
+    // Keep the lease across the observation and registry update.
+    func recoverRunningIfIdle(
+        id: String, confirmIdle: @Sendable (EnvironmentLease) async throws -> Bool
+    ) async -> Bool {
+        do {
+            guard !Task.isCancelled, try environment(id: id).status == .running else { return false }
+            let lease = try recoveryLease(id: id)
+            defer { withExtendedLifetime(lease) {} }
+            guard lease.environment.status == .running, try await confirmIdle(lease),
+                  !Task.isCancelled, try environment(id: id).status == .running else { return false }
+            if let path = lease.environment.steamRelativePath {
+                try attachSteam(relativePath: path, lease: lease)
+            } else {
+                try markStatus(.created, lease: lease)
+            }
+            return true
+        } catch {
+            // Busy lock, missing engine, failed observation or failed validation: retain the record.
+            return false
+        }
+    }
+
     private func acquireLease(id: String, recovering: Bool) throws -> EnvironmentLease {
         try ManagedPath.validateID(id)
         let lock = try ExclusiveFileLock(url: ManagedPath.child("Locks/environment-\(id).lock", under: root))
