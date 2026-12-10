@@ -455,5 +455,111 @@ class RollbackTests(unittest.TestCase):
             self.assertEqual((root / FILES[0]).read_bytes(), b"changed")
 
 
+    def test_prepare_rejects_unsafe_dll_sources_before_staging(self):
+        for kind in ("hardlink", "symlink", "directory"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / ".gamebridge-research-fixture").touch()
+                (root / FILES[0]).write_bytes(b"first")
+                alias = root / "alias"
+                alias.write_bytes(b"second")
+                source = root / FILES[1]
+                if kind == "hardlink":
+                    os.link(alias, source)
+                elif kind == "symlink":
+                    source.symlink_to(alias)
+                else:
+                    source.mkdir()
+                with patch.object(rollback_module.os, "mkdir", wraps=os.mkdir) as mkdir:
+                    with self.assertRaisesRegex(ValueError, "expected regular file with a single hard link"):
+                        Rollback(root).prepare()
+                    mkdir.assert_not_called()
+                self.assertFalse((root / ".rollback").exists())
+                self.assertEqual(list(root.glob(rollback_module.PREPARE_PREFIX + "*")), [])
+                self.assertEqual((root / FILES[0]).read_bytes(), b"first")
+                self.assertEqual(alias.read_bytes(), b"second")
+                if kind == "hardlink":
+                    self.assertEqual(source.read_bytes(), b"second")
+                    self.assertEqual(source.stat().st_ino, alias.stat().st_ino)
+                    self.assertEqual(source.stat().st_nlink, 2)
+                elif kind == "symlink":
+                    self.assertTrue(source.is_symlink())
+                else:
+                    self.assertTrue(source.is_dir())
+
+    def test_linked_backup_rejects_restore_and_verify_before_cleanup(self):
+        for kind in ("hardlink", "symlink", "directory"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                expected = self.seed(root)
+                backup = root / ".rollback"
+                source = backup / FILES[1]
+                alias = root / "backup-alias"
+                if kind == "hardlink":
+                    os.link(source, alias)
+                else:
+                    source.rename(alias)
+                    if kind == "symlink":
+                        source.symlink_to(alias)
+                    else:
+                        source.mkdir()
+                orphans = []
+                for parent in (root, backup):
+                    orphan = parent / (rollback_module.WRITE_PREFIX + str(uuid.uuid4()) + ".tmp")
+                    orphan.write_bytes(b"keep")
+                    orphans.append(orphan)
+                # Verify must reject even when the live DLL bytes match the journal.
+                with self.assertRaisesRegex(ValueError, "expected regular file with a single hard link"):
+                    Rollback(root).verify()
+                for name in FILES:
+                    (root / name).write_bytes(b"changed-" + name.encode())
+                before = {name: (root / name).read_bytes() for name in FILES}
+                journal = (backup / "journal.json").read_bytes()
+                with self.assertRaisesRegex(ValueError, "expected regular file with a single hard link"):
+                    Rollback(root).restore()
+                self.assertEqual({name: (root / name).read_bytes() for name in FILES}, before)
+                self.assertEqual((backup / "journal.json").read_bytes(), journal)
+                self.assertEqual(digest(backup / FILES[0]), expected[FILES[0]])
+                self.assertEqual(digest(alias), expected[FILES[1]])
+                for orphan in orphans:
+                    self.assertEqual(orphan.read_bytes(), b"keep")
+                if kind == "hardlink":
+                    self.assertEqual(source.stat().st_nlink, 2)
+                    self.assertEqual(source.stat().st_ino, alias.stat().st_ino)
+                elif kind == "symlink":
+                    self.assertTrue(source.is_symlink())
+                else:
+                    self.assertTrue(source.is_dir())
+
+    def test_restore_replaces_hardlinked_destination_without_mutating_alias(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            expected = self.seed(root)
+            target = root / FILES[1]
+            target.write_bytes(b"changed")
+            alias = root / "live-alias"
+            os.link(target, alias)
+            self.assertEqual(target.stat().st_nlink, 2)
+            self.assertEqual(Rollback(root).restore(), expected)
+            self.assertEqual(Rollback(root).verify(), expected)
+            self.assertEqual(alias.read_bytes(), b"changed")
+            self.assertNotEqual(target.stat().st_ino, alias.stat().st_ino)
+            self.assertEqual(target.stat().st_nlink, 1)
+            self.assertEqual(alias.stat().st_nlink, 1)
+
+    def test_single_link_dll_sources_remain_supported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            expected = self.seed(root)
+            for parent in (root, root / ".rollback"):
+                for name in FILES:
+                    self.assertEqual((parent / name).stat().st_nlink, 1)
+            self.assertEqual(Rollback(root).verify(), expected)
+            for name in FILES:
+                (root / name).write_bytes(b"changed")
+            self.assertEqual(Rollback(root).restore(), expected)
+            self.assertEqual(Rollback(root).verify(), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

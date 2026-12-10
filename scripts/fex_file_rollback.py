@@ -126,6 +126,21 @@ def _ordinary_entry(directory, name):
     return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
 
 
+def _validate_dll_sources(directory):
+    # Caller holds the fixture lock. Validate both sources before publication or cleanup.
+    for name in FILES:
+        if not _ordinary_entry(directory, name):
+            raise ValueError("expected regular file with a single hard link: " + name)
+
+
+def _validate_backup_dlls(backup):
+    directory = _open_directory(backup)
+    try:
+        _validate_dll_sources(directory)
+    finally:
+        os.close(directory)
+
+
 def _remove_stage(parent, name, budget, owned=None):
     if not _matches_uuid(name, PREPARE_PREFIX):
         return
@@ -274,6 +289,7 @@ class Rollback:
                 pass
             else:
                 raise FileExistsError(errno.EEXIST, "backup already exists", str(self.backup))
+            _validate_dll_sources(parent)
             name = PREPARE_PREFIX + str(uuid.uuid4())
             os.mkdir(name, mode=0o700, dir_fd=parent)
             directory = _open_directory(name, dir_fd=parent)
@@ -328,6 +344,7 @@ class Rollback:
         record = json.loads(journal.read_text())
         if set(record) != set(FILES):
             raise ValueError("invalid journal")
+        _validate_backup_dlls(self.backup)
         for name in FILES:
             if digest(self.backup / name) != record[name]:
                 raise ValueError("corrupt backup")
@@ -350,6 +367,7 @@ class Rollback:
             record = json.loads(journal.read_text())
             if set(record) != set(FILES):
                 raise ValueError("invalid journal")
+            _validate_backup_dlls(self.backup)
             for name in FILES:
                 if digest(self.backup / name) != record[name]:
                     raise ValueError("corrupt backup")
