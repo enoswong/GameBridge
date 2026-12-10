@@ -203,6 +203,9 @@ extension SetupView {
         }
         if event.kind == "postSteamMaintenance" { busy = true }
         let messages = [
+            "steamWindowNotVisible": "Steam 程序運行中，但未見可見 Steam 視窗。",
+            "steamWindowVisible": "已偵測到可見 Steam 視窗（未經人手確認係 Steam 主畫面）。",
+            "steamWindowUnknown": "Steam 程序運行中；未能判斷視窗是否可見。",
             "postSteamMaintenance": "Steam 已退出，正在處理新安裝或更新的遊戲…",
             "auditingSteamLibrary": "正在檢查已安裝的 Steam 遊戲…",
             "steamLibraryAuditNotice": "部分遊戲需進一步檢查，可在進階設定查看記錄。",

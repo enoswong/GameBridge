@@ -251,16 +251,41 @@ public enum RuntimeAdapter {
         }
         process.environment = environment
         var status: Int32?
+        var windowObserver: Task<Void, Never>?
+        defer { windowObserver?.cancel() }
         for await event in try process.runStream(name: "windows-steam", fileHandle: nil) {
             switch event {
-            case .started(let child): control(RunnerControlEvent(
-                sessionID: sessionID, kind: "clientStarted", processID: child.processIdentifier, exitStatus: nil))
+            case .started(let child):
+                control(RunnerControlEvent(
+                    sessionID: sessionID, kind: "clientStarted", processID: child.processIdentifier, exitStatus: nil))
+                windowObserver = observeSteamWindows(process: child, sessionID: sessionID, control: control)
             case .message(let text), .error(let text): log(text)
-            case .terminated(let child): status = child.terminationStatus
+            case .terminated(let child):
+                windowObserver?.cancel()
+                await windowObserver?.value
+                status = child.terminationStatus
             }
         }
         return status ?? -1
     }
+    private static func observeSteamWindows(
+        process: Process, sessionID: UUID, control: @escaping @Sendable (RunnerControlEvent) -> Void
+    ) -> Task<Void, Never> {
+        Task.detached(priority: .utility) {
+            var previous: SteamWindowVisibility?
+            while !Task.isCancelled, process.isRunning {
+                let visibility = SteamWindowObservation.observe(clientPID: process.processIdentifier)
+                guard !Task.isCancelled, process.isRunning else { break }
+                if visibility != previous {
+                    control(RunnerControlEvent(sessionID: sessionID, kind: visibility.eventKind,
+                                               processID: process.processIdentifier, exitStatus: nil))
+                    previous = visibility
+                }
+                do { try await Task.sleep(for: .seconds(3)) } catch { break }
+            }
+        }
+    }
+
     /// Unreal bootstrap checks inspect both the version resource and loadability of these
     /// libraries. Wine's builtins can mask a newer installed Microsoft redistributable.
     /// Keep builtin fallback for prefixes where the native libraries are not installed.
