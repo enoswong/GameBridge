@@ -160,7 +160,7 @@ public struct ResearchFileRollback: Sendable {
             (info.st_mode & S_IFMT) == S_IFREG && info.st_nlink == 1
     }
 
-    private static func isTemporaryName(_ name: String, prefix: String) -> Bool
+    private static func isTemporaryName(_ name: String, prefix: String) -> Bool {
         let suffix = ".tmp"
         guard name.hasPrefix(prefix), name.hasSuffix(suffix),
               name.utf8.count == prefix.utf8.count + 36 + suffix.utf8.count else { return false }
