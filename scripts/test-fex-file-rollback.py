@@ -2,6 +2,7 @@ import json
 import errno
 import os
 import stat
+import socket
 import uuid
 from unittest.mock import patch
 import select
@@ -693,6 +694,77 @@ class RollbackTests(unittest.TestCase):
                     Rollback(root).prepare()
             self.assertEqual(synced, [(parent.stat().st_dev, parent.stat().st_ino)
                                       for parent in parents])
+
+
+    def test_restore_rejects_nonregular_destinations_before_any_change(self):
+        for index, kind in ((0, "directory"), (1, "directory"),
+                            (1, "fifo"), (1, "socket"), (1, "symlink"),
+                            (1, "dangling symlink")):
+            with self.subTest(index=index, kind=kind), tempfile.TemporaryDirectory(dir="/tmp") as folder:
+                root = Path(folder)
+                self.seed(root)
+                backup = root / ".rollback"
+                backup_before = {name: (backup / name).read_bytes()
+                                 for name in (*FILES, "journal.json")}
+                for name in FILES:
+                    (root / name).write_bytes(b"changed-" + name.encode())
+                target = root / FILES[index]
+                other = root / FILES[1 - index]
+                other_before = other.read_bytes()
+                other_inode = other.stat().st_ino
+                target.unlink()
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as endpoint:
+                    if kind == "directory":
+                        target.mkdir()
+                        (target / "sentinel").write_bytes(b"keep directory")
+                    elif kind == "fifo":
+                        os.mkfifo(target)
+                    elif kind == "socket":
+                        # The short /tmp fixture avoids Darwin sockaddr_un path limits.
+                        endpoint.bind(str(target))
+                    elif kind == "symlink":
+                        target.symlink_to(other)
+                    else:
+                        target.symlink_to(root / "missing")
+                    target_before = target.lstat()
+                    orphans = []
+                    for parent in (root, backup):
+                        orphan = parent / (rollback_module.WRITE_PREFIX + str(uuid.uuid4()) + ".tmp")
+                        orphan.write_bytes(b"keep orphan")
+                        orphans.append(orphan)
+                    message = "linked destination" if "symlink" in kind else "expected regular destination"
+                    with patch.object(rollback_module, "atomic_copy",
+                                      wraps=rollback_module.atomic_copy) as copy:
+                        with self.assertRaisesRegex(ValueError, message):
+                            Rollback(root).restore()
+                        copy.assert_not_called()
+                    self.assertEqual(other.read_bytes(), other_before)
+                    self.assertEqual(other.stat().st_ino, other_inode)
+                    target_after = target.lstat()
+                    self.assertEqual((target_after.st_dev, target_after.st_ino, target_after.st_mode),
+                                     (target_before.st_dev, target_before.st_ino, target_before.st_mode))
+                    if kind == "directory":
+                        self.assertEqual((target / "sentinel").read_bytes(), b"keep directory")
+                    if kind == "fifo":
+                        self.assertTrue(stat.S_ISFIFO(target_after.st_mode))
+                    if kind == "socket":
+                        self.assertTrue(stat.S_ISSOCK(target_after.st_mode))
+                    self.assertEqual({name: (backup / name).read_bytes()
+                                      for name in (*FILES, "journal.json")}, backup_before)
+                    for orphan in orphans:
+                        self.assertEqual(orphan.read_bytes(), b"keep orphan")
+
+    def test_restore_recreates_missing_destinations(self):
+        for index in range(len(FILES)):
+            with self.subTest(index=index), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                expected = self.seed(root)
+                (root / FILES[index]).unlink()
+                (root / FILES[1 - index]).write_bytes(b"changed")
+                self.assertEqual(Rollback(root).restore(), expected)
+                self.assertEqual(Rollback(root).verify(), expected)
+                for name in FILES:
+                    self.assertEqual((root / name).read_bytes(), name.encode())
 
 
 if __name__ == "__main__":

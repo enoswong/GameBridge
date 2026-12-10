@@ -365,8 +365,16 @@ class Rollback:
         for name in FILES:
             if digest(self.backup / name) != record[name]:
                 raise ValueError("corrupt backup")
-            if (self.root / name).is_symlink():
+        # Validate every destination before cleanup or the first replacement.
+        for name in FILES:
+            try:
+                info = (self.root / name).lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(info.st_mode):
                 raise ValueError("linked destination")
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("expected regular destination: " + name)
         _clean_restore_temporaries(self.root)
         for name in FILES:
             atomic_copy(self.backup / name, self.root / name, staged=True, sync_parent=True)
