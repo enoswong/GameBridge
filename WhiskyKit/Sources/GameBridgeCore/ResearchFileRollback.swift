@@ -38,12 +38,10 @@ public struct ResearchFileRollback: Sendable {
         self.root = root.resolvingSymlinksInPath().standardizedFileURL
         try validateRoot()
     }
-
     func ownsSessionJournal(_ url: URL) -> Bool {
         url.lastPathComponent == "session.json" &&
             url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL == root
     }
-
     private func kind(_ url: URL) throws -> FileAttributeType? {
         do {
             return try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
@@ -52,19 +50,16 @@ public struct ResearchFileRollback: Sendable {
             return nil
         }
     }
-
     private func validateRoot() throws {
         guard try kind(root) == .typeDirectory,
               try kind(root.appendingPathComponent(".gamebridge-research-fixture")) == .typeRegular else {
             throw Failure.unsafePath
         }
     }
-
     private func read(_ url: URL) throws -> Data {
         guard try kind(url) == .typeRegular else { throw Failure.unsafePath }
         return try Data(contentsOf: url)
     }
-
     private func hash(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
@@ -153,13 +148,11 @@ public struct ResearchFileRollback: Sendable {
         }
         return removed
     }
-
     private static func isUnlinkedTemporary(directory: Int32, name: String) -> Bool {
         var info = stat()
         return fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 &&
             (info.st_mode & S_IFMT) == S_IFREG && info.st_nlink == 1
     }
-
     private static func isTemporaryName(_ name: String, prefix: String) -> Bool {
         let suffix = ".tmp"
         guard name.hasPrefix(prefix), name.hasSuffix(suffix),
@@ -168,7 +161,6 @@ public struct ResearchFileRollback: Sendable {
         guard let uuid = UUID(uuidString: token) else { return false }
         return token.lowercased() == uuid.uuidString.lowercased()
     }
-
     public func prepare() throws -> [String: String] {
         try withExclusiveLock { try prepareLocked() }
     }
