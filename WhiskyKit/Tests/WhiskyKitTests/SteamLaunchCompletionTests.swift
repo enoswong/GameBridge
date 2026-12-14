@@ -34,13 +34,15 @@ final class SteamLaunchCompletionTests: XCTestCase {
         let original = RuntimeError.io("idle wait failed")
         do {
             try await SteamLaunchCompletion.run(
-                sessionID: sessionID, environment: environment, steamPath: path, before: before, windows: windows,
-                recordResult: { try await coordinator.recordSteamLaunch($0, lease: lease) }, log: { _ in }
-            ) {
-                await windows.saveTermination(status: 42, summary: expected, endedAt: endedAt)
-                try Data().write(to: dumps.appending(path: "crash_new.dmp"))
-                throw original
-            }
+                context: .init(sessionID: sessionID, environment: environment, steamPath: path,
+                               before: before, windows: windows),
+                recordResult: { try await coordinator.recordSteamLaunch($0, lease: lease) }, log: { _ in },
+                operation: {
+                    await windows.saveTermination(status: 42, summary: expected, endedAt: endedAt)
+                    try Data().write(to: dumps.appending(path: "crash_new.dmp"))
+                    throw original
+                }
+            )
             XCTFail("Idle failure was swallowed")
         } catch { XCTAssertEqual(error as? RuntimeError, original) }
         let reopened = try EnvironmentCoordinator(root: root)
@@ -67,10 +69,11 @@ final class SteamLaunchCompletionTests: XCTestCase {
             if let previous { try await coordinator.recordSteamLaunch(previous, lease: lease) }
             do {
                 try await SteamLaunchCompletion.run(
-                    sessionID: UUID(), environment: environment, steamPath: "Steam/Steam.exe",
-                    before: SteamDumpSnapshot(names: []), windows: SteamWindowSummaryStore(),
-                    recordResult: { try await coordinator.recordSteamLaunch($0, lease: lease) }, log: { _ in }
-                ) { throw original }
+                    context: .init(sessionID: UUID(), environment: environment, steamPath: "Steam/Steam.exe",
+                                   before: SteamDumpSnapshot(names: []), windows: SteamWindowSummaryStore()),
+                    recordResult: { try await coordinator.recordSteamLaunch($0, lease: lease) }, log: { _ in },
+                    operation: { throw original }
+                )
                 XCTFail("Session failure was swallowed")
             } catch { XCTAssertEqual(error as? RuntimeError, original) }
             let stored = try await coordinator.lastSteamLaunch(id: environment.id)
@@ -87,13 +90,14 @@ final class SteamLaunchCompletionTests: XCTestCase {
         let original = RuntimeError.io("idle wait failed")
         do {
             try await SteamLaunchCompletion.run(
-                sessionID: UUID(), environment: lease.environment, steamPath: "Steam/Steam.exe",
-                before: SteamDumpSnapshot(names: []), windows: windows,
-                recordResult: { _ in throw RuntimeError.io("diagnostic write failed") }, log: { _ in }
-            ) {
-                await windows.saveTermination(status: 42, summary: SteamWindowSummary())
-                throw original
-            }
+                context: .init(sessionID: UUID(), environment: lease.environment, steamPath: "Steam/Steam.exe",
+                               before: SteamDumpSnapshot(names: []), windows: windows),
+                recordResult: { _ in throw RuntimeError.io("diagnostic write failed") }, log: { _ in },
+                operation: {
+                    await windows.saveTermination(status: 42, summary: SteamWindowSummary())
+                    throw original
+                }
+            )
             XCTFail("Idle failure was swallowed")
         } catch { XCTAssertEqual(error as? RuntimeError, original) }
     }

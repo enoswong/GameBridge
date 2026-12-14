@@ -134,13 +134,14 @@ public enum RuntimeAdapter {
         let windows = SteamWindowSummaryStore()
         let before = SteamDumpSnapshot.capture(prefix: environment.prefix, steamRelativePath: steamPath)
         control(RunnerControlEvent(sessionID: sessionID, kind: "prepared", processID: nil, exitStatus: nil))
-        try await SteamLaunchCompletion.run(sessionID: sessionID, environment: environment, steamPath: steamPath,
-                                            before: before, windows: windows, recordResult: recordResult, log: log) {
+        let context = SteamLaunchCompletion.Context(sessionID: sessionID, environment: environment,
+                                                    steamPath: steamPath, before: before, windows: windows)
+        try await SteamLaunchCompletion.run(context: context, recordResult: recordResult, log: log, operation: {
             try await session(
                 engine: engine, lease: lease, arguments: command.launchArguments(virtualDesktop: virtualDesktop),
-                              sessionID: sessionID, traceWindowProcess: traceWindowProcess, control: control,
-                              log: log, windows: windows)
-        }
+                sessionID: sessionID, traceWindowProcess: traceWindowProcess, control: control,
+                log: log, windows: windows)
+        })
     }
 
     public static func runSteamInstaller(engine: InstalledEngine, lease: EnvironmentLease, installer: URL,
