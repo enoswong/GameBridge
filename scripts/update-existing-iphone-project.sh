@@ -5,11 +5,16 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 base=6787eca8cad63d916ffd9e989a99432da93c6064
 upstream=fbad430410b4075192166172447c859714726de9
-[[ ( $# == 2 || $# == 3 ) && ( "$1" == --check || "$1" == --apply ) ]] || {
-    echo "Usage: $0 --check|--apply EXISTING_MADEIRA_WORKSPACE [original|support-v1|language-v1|native-v1]" >&2
+[[ ( $# == 2 || $# == 3 || $# == 4 ) && ( "$1" == --check || "$1" == --apply ) ]] || {
+    echo "Usage: $0 --check|--apply EXISTING_MADEIRA_WORKSPACE [original|support-v1|language-v1|native-v1] [--simulator]" >&2
     exit 2
 }
 mode="$1"
+simulator_overlay=0
+if [[ $# == 4 ]]; then
+    [[ "$4" == --simulator ]] || { echo "Unknown overlay option" >&2; exit 2; }
+    simulator_overlay=1
+fi
 case "${3:-original}" in
     original) ;;
     support-v1) base=1bfd71316184ffddb23a763fdad9772e398dc988 ;;
@@ -40,6 +45,11 @@ tree() {
 }
 old="$(tree "$temp/old.index" "${patches[@]/#/$temp/}")"
 new="$(tree "$temp/new.index" "${patches[@]/#/$root/mobile/patches/}")"
+if [[ "$simulator_overlay" == 1 ]]; then
+    GIT_INDEX_FILE="$temp/new.index" git -C "$workspace" apply --cached \
+        "$root/mobile/patches/simulator/0004-simulator-compile.patch"
+    new="$(GIT_INDEX_FILE="$temp/new.index" git -C "$workspace" write-tree)"
+fi
 git -C "$workspace" diff --name-status "$old" "$new" > "$temp/changes"
 # Keep the helper restricted to text-only changes. New engine or entitlement changes need a real build.
 while IFS=$'\t' read -r status path; do
@@ -47,6 +57,7 @@ while IFS=$'\t' read -r status path; do
     [[ "$status" == A || "$status" == M ]] || { echo "Unsupported delta: $status" >&2; exit 1; }
     case "$path" in
         app/Madeira/*.swift|app/Madeira/Info.plist|app/Madeira.xcodeproj/project.pbxproj) ;;
+        app/Madeira/Winios/WiniosGL.m) [[ "$simulator_overlay" == 1 ]] || exit 1 ;;
         *) echo "Unsupported source update: $path" >&2; exit 1 ;;
     esac
     if [[ -L "$workspace/$path" ]]; then echo "Linked source: $path" >&2; exit 1; fi
@@ -72,6 +83,10 @@ done < "$temp/changes"
 cp "$temp/changes" "$temp/update.patch" "$backup/"
 git -C "$workspace" apply "$temp/update.patch"
 echo "Source update applied. Backup: $backup"
-echo "Reopen this same Xcode project and build for the physical iPhone."
+if [[ "$simulator_overlay" == 1 ]]; then
+    echo "Simulator source overlay applied; simulator-native engine libraries are still required."
+else
+    echo "Reopen this same Xcode project and build for the physical iPhone."
+fi
 echo "Native runtime artifacts and signing entitlements were not changed."
 echo "Do not run the full prepare script against this manually migrated workspace."

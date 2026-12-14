@@ -6,16 +6,21 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 upstream="https://github.com/willfaust/Madeira.git"
 revision="fbad430410b4075192166172447c859714726de9"
 mode="${1:---prepare}"
+simulator_overlay=0
 case "$mode" in
     --prepare|--build) research_ui=0 ;;
     --steam-first-prepare|--steam-first-build) research_ui=1 ;;
-    *) echo "Usage: $0 [--prepare|--build|--steam-first-prepare|--steam-first-build]" >&2; exit 2 ;;
+    --steam-first-simulator-prepare) research_ui=1; simulator_overlay=1 ;;
+    *) echo "Usage: $0 [--prepare|--build|--steam-first-prepare|--steam-first-build|--steam-first-simulator-prepare]" >&2; exit 2 ;;
 esac
 patches=(
     "$root/mobile/patches/0001-steam-first-research.patch"
     "$root/mobile/patches/0002-bootstrap-and-identity.patch"
     "$root/mobile/patches/0003-runtime-preparation.patch"
 )
+if [[ "$simulator_overlay" == 1 ]]; then
+    patches+=("$root/mobile/patches/simulator/0004-simulator-compile.patch")
+fi
 workspace="$root/build/mobile-research/madeira-$revision"
 if [[ "$research_ui" == 1 ]]; then
     overlay="$(cat "${patches[@]}" | git hash-object --stdin)"
